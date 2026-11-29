@@ -538,6 +538,52 @@
     color: var(--text-muted-dark);
 }
 
+.payment-readonly-value {
+    width: 100%;
+    padding: 11px 14px;
+    border-radius: 10px;
+    background-color: var(--search-bg);
+    border: 1px solid var(--bg-card-border);
+    color: var(--gold-warm);
+    font-family: var(--sans-font);
+    font-size: 15px;
+    font-weight: 600;
+    user-select: none;
+}
+
+.summary-item-main {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+}
+
+.summary-item-poster {
+    width: 48px;
+    height: 70px;
+    border-radius: 8px;
+    object-fit: cover;
+    border: 1px solid var(--bg-card-border);
+    flex-shrink: 0;
+}
+
+.summary-item-poster-fallback {
+    width: 48px;
+    height: 70px;
+    border-radius: 8px;
+    background-color: var(--bg-card);
+    border: 1px solid var(--bg-card-border);
+    color: var(--text-muted-dark);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.summary-item-info {
+    min-width: 0;
+}
+
 @media (min-width: 540px) {
     .result-actions {
         flex-direction: row;

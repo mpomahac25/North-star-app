@@ -46,8 +46,9 @@ test.describe("Stripe Payment & Checkout Flow", () => {
 
         await expect(page.getByRole("heading", { name: "Complete your payment" })).toBeVisible();
 
-        const bookingInput = page.getByLabel("Booking ID");
-        await expect(bookingInput).toHaveValue("123");
+        const bookingDisplay = page.getByLabel("Booking ID");
+        await expect(bookingDisplay).toHaveText("#123");
+        await expect(page.locator("input#checkout-booking-id")).toHaveCount(0);
 
         const submitButton = page.getByRole("button", {
             name: "Proceed to Stripe Checkout",
@@ -61,21 +62,23 @@ test.describe("Stripe Payment & Checkout Flow", () => {
         expect(postCalls).toBe(1);
     });
 
-    test("Validates booking ID input and displays backend errors on checkout", async ({ page }) => {
+    test("Blocks manual booking ID editing and displays backend errors on checkout", async ({
+        page,
+    }) => {
         await page.goto("/checkout");
 
         const submitButton = page.getByRole("button", {
             name: "Proceed to Stripe Checkout",
         });
 
-        await submitButton.click();
-        await expect(page.getByRole("alert")).toContainText(
-            "Please enter a valid positive numeric Booking ID.",
-        );
+        await expect(page.getByLabel("Booking ID")).toHaveText("No active booking");
+        await expect(page.locator("input#checkout-booking-id")).toHaveCount(0);
+        await expect(page.getByRole("status")).toContainText("No active booking was detected.");
+        await expect(submitButton).toBeDisabled();
 
-        await page.getByLabel("Booking ID").fill("2147483648");
-        await submitButton.click();
-        await expect(page.getByRole("alert")).toContainText("Maximum allowed value is 2147483647.");
+        await page.goto("/checkout?bookingId=2147483648");
+        await expect(page.getByLabel("Booking ID")).toHaveText("No active booking");
+        await expect(submitButton).toBeDisabled();
 
         await page.route(
             (url) => url.pathname === "/api/payments/checkout-sessions",
@@ -92,7 +95,8 @@ test.describe("Stripe Payment & Checkout Flow", () => {
                 }),
         );
 
-        await page.getByLabel("Booking ID").fill("999");
+        await page.goto("/checkout?bookingId=999");
+        await expect(page.getByLabel("Booking ID")).toHaveText("#999");
         await submitButton.click();
 
         await expect(page.getByRole("alert")).toContainText("Booking #999 was not found.");
@@ -204,6 +208,34 @@ test.describe("Stripe Payment & Checkout Flow", () => {
 
         await page.getByRole("link", { name: "Retry Payment" }).click();
         await expect(page).toHaveURL(/\/checkout\?bookingId=123$/);
-        await expect(page.getByLabel("Booking ID")).toHaveValue("123");
+        await expect(page.getByLabel("Booking ID")).toHaveText("#123");
+    });
+
+    test("Displays movie poster and locked booking summary on checkout", async ({ page }) => {
+        await page.route(
+            (url) => url.pathname === "/api/movies/42",
+            (route) =>
+                route.fulfill({
+                    status: 200,
+                    contentType: "application/json",
+                    body: JSON.stringify({
+                        id: 42,
+                        title: "Drive",
+                        posterUrl: "https://example.com/drive-poster.jpg",
+                    }),
+                }),
+        );
+
+        await page.goto(
+            "/checkout?bookingId=123&movieId=42&theatre=Rio%20Oulu&showtime=18:00&seats=A1,%20A2",
+        );
+
+        await expect(page.getByLabel("Booking ID")).toHaveText("#123");
+        await expect(page.getByText("Drive")).toBeVisible();
+        await expect(page.getByText("Rio Oulu · 18:00 · A1, A2")).toBeVisible();
+
+        const poster = page.getByRole("img", { name: "Drive poster" });
+        await expect(poster).toBeVisible();
+        await expect(poster).toHaveAttribute("src", "https://example.com/drive-poster.jpg");
     });
 });

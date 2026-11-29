@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
-import { ArrowLeft, CreditCard, ExternalLink, Lock, ShieldCheck, Ticket } from "lucide-react";
+import { ArrowLeft, CreditCard, ExternalLink, Film, Lock, ShieldCheck, Ticket } from "lucide-react";
 import { createPaymentCheckoutSession } from "../api";
 import "./CheckoutPage.css";
 
 const ACTIVE_BOOKING_STORAGE_KEY = "rio_active_booking_id";
+const ACTIVE_BOOKING_SUMMARY_KEY = "rio_active_booking_summary";
 const MAX_BOOKING_ID = 2147483647;
 
 function isValidBookingIdString(value) {
@@ -38,35 +39,141 @@ function resolveInitialBookingId(searchParams, locationState) {
     return "";
 }
 
+function resolveStoredSummary(bookingId) {
+    if (!bookingId) return { items: [], totalFormatted: "" };
+
+    try {
+        const raw = window.sessionStorage.getItem(ACTIVE_BOOKING_SUMMARY_KEY);
+        if (!raw) return { items: [], totalFormatted: "" };
+        const parsed = JSON.parse(raw);
+        if (String(parsed?.bookingId) !== bookingId) {
+            return { items: [], totalFormatted: "" };
+        }
+        return {
+            items: Array.isArray(parsed.items) ? parsed.items : [],
+            totalFormatted: typeof parsed.totalFormatted === "string" ? parsed.totalFormatted : "",
+        };
+    } catch {
+        return { items: [], totalFormatted: "" };
+    }
+}
+
+function SummaryItemPoster({ posterUrl, title }) {
+    const [hasError, setHasError] = useState(false);
+
+    if (posterUrl && !hasError) {
+        return (
+            <img
+                src={posterUrl}
+                alt={`${title} poster`}
+                className="summary-item-poster"
+                onError={() => setHasError(true)}
+            />
+        );
+    }
+
+    return (
+        <div className="summary-item-poster-fallback" aria-hidden="true">
+            <Film size={20} />
+        </div>
+    );
+}
+
 export default function CheckoutPage({ onRedirect = (url) => window.location.assign(url) }) {
     const [searchParams] = useSearchParams();
     const location = useLocation();
 
-    const externalBookingId = resolveInitialBookingId(searchParams, location.state);
-    const [overrideState, setOverrideState] = useState({
-        key: location.key,
-        value: null,
-    });
+    const bookingId = resolveInitialBookingId(searchParams, location.state);
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [errorMessage, setErrorMessage] = useState("");
+    const [fetchedMovieState, setFetchedMovieState] = useState({ movieId: "", item: null });
 
-    const bookingIdInput =
-        overrideState.key === location.key && overrideState.value !== null
-            ? overrideState.value
-            : externalBookingId;
+    const stateItems = useMemo(
+        () => (Array.isArray(location.state?.items) ? location.state.items : []),
+        [location.state],
+    );
+    const storedSummary = resolveStoredSummary(bookingId);
 
-    const summaryItems = Array.isArray(location.state?.items) ? location.state.items : [];
+    const rawMovieId = searchParams.get("movieId") || location.state?.movieId || "";
+    const movieId =
+        typeof rawMovieId === "string" ? rawMovieId.trim() : String(rawMovieId || "").trim();
+
+    useEffect(() => {
+        if (!bookingId || stateItems.length === 0) return;
+
+        try {
+            window.sessionStorage.setItem(
+                ACTIVE_BOOKING_SUMMARY_KEY,
+                JSON.stringify({
+                    bookingId,
+                    items: stateItems,
+                    totalFormatted:
+                        typeof location.state?.totalFormatted === "string"
+                            ? location.state.totalFormatted
+                            : "",
+                }),
+            );
+        } catch {
+            // Ignore storage errors
+        }
+    }, [bookingId, location.state, stateItems]);
+
+    useEffect(() => {
+        if (stateItems.length > 0 || storedSummary.items.length > 0 || !movieId) return;
+        let isCancelled = false;
+
+        fetch(`/api/movies/${encodeURIComponent(movieId)}`, {
+            credentials: "same-origin",
+        })
+            .then((response) => (response.ok ? response.json() : null))
+            .then((movie) => {
+                if (isCancelled || !movie) return;
+                setFetchedMovieState({
+                    movieId,
+                    item: {
+                        id: movie.id ?? movieId,
+                        movieTitle: movie.title || "Cinema Ticket",
+                        posterUrl: movie.posterUrl || null,
+                        theatre: location.state?.theatre || searchParams.get("theatre") || "",
+                        showtime: location.state?.showtime || searchParams.get("showtime") || "",
+                        seats: location.state?.seats || searchParams.get("seats") || "",
+                    },
+                });
+            })
+            .catch(() => {
+                // Ignore movie preview lookup errors on checkout
+            });
+
+        return () => {
+            isCancelled = true;
+        };
+    }, [location.state, movieId, searchParams, stateItems.length, storedSummary.items.length]);
+
+    const fetchedItems =
+        fetchedMovieState.movieId === movieId && fetchedMovieState.item
+            ? [fetchedMovieState.item]
+            : [];
+
+    const summaryItems =
+        stateItems.length > 0
+            ? stateItems
+            : storedSummary.items.length > 0
+              ? storedSummary.items
+              : fetchedItems;
+
     const summaryTotal =
-        typeof location.state?.totalFormatted === "string" ? location.state.totalFormatted : "";
+        typeof location.state?.totalFormatted === "string" && location.state.totalFormatted
+            ? location.state.totalFormatted
+            : storedSummary.totalFormatted;
 
     async function handleProceedToStripe(event) {
         event.preventDefault();
         if (isSubmitting) return;
 
-        const cleanedId = bookingIdInput.trim();
+        const cleanedId = bookingId.trim();
         if (!isValidBookingIdString(cleanedId)) {
             setErrorMessage(
-                "Please enter a valid positive numeric Booking ID. Maximum allowed value is 2147483647.",
+                "No valid booking reference was found. Please return to your cart and select your seats again.",
             );
             return;
         }
@@ -162,31 +269,36 @@ export default function CheckoutPage({ onRedirect = (url) => window.location.ass
 
                         <form className="checkout-form" onSubmit={handleProceedToStripe} noValidate>
                             <div className="payment-field">
-                                <label htmlFor="checkout-booking-id" className="payment-label">
+                                <span id="checkout-booking-id-label" className="payment-label">
                                     Booking ID
-                                </label>
-                                <input
+                                </span>
+                                <div
                                     id="checkout-booking-id"
-                                    type="text"
-                                    inputMode="numeric"
-                                    pattern="[0-9]*"
-                                    className="payment-input"
-                                    placeholder="e.g. 123"
-                                    value={bookingIdInput}
-                                    onChange={(e) => {
-                                        setOverrideState({
-                                            key: location.key,
-                                            value: e.target.value,
-                                        });
-                                        if (errorMessage) setErrorMessage("");
-                                    }}
-                                    disabled={isSubmitting}
-                                    required
-                                />
+                                    className="payment-readonly-value"
+                                    aria-labelledby="checkout-booking-id-label"
+                                >
+                                    {bookingId ? `#${bookingId}` : "No active booking"}
+                                </div>
                                 <span className="payment-hint">
-                                    Passed automatically from your cart or reservation link.
+                                    Locked automatically from your active cart reservation.
                                 </span>
                             </div>
+
+                            {!bookingId && (
+                                <div className="payment-alert payment-alert-warning" role="status">
+                                    <span>
+                                        No active booking was detected. Return to{" "}
+                                        <Link to="/cart" className="summary-edit-link">
+                                            your cart
+                                        </Link>{" "}
+                                        or{" "}
+                                        <Link to="/explore" className="summary-edit-link">
+                                            browse movies
+                                        </Link>{" "}
+                                        to start a reservation.
+                                    </span>
+                                </div>
+                            )}
 
                             <div className="stripe-security-box">
                                 <div className="stripe-security-row">
@@ -208,7 +320,7 @@ export default function CheckoutPage({ onRedirect = (url) => window.location.ass
                             <button
                                 type="submit"
                                 className="payment-btn-primary"
-                                disabled={isSubmitting}
+                                disabled={isSubmitting || !bookingId}
                             >
                                 <span>
                                     {isSubmitting
@@ -236,8 +348,8 @@ export default function CheckoutPage({ onRedirect = (url) => window.location.ass
                                 <div>
                                     <h2 className="payment-card-title">Booking summary</h2>
                                     <p className="payment-card-caption">
-                                        {bookingIdInput.trim()
-                                            ? `Reference #${bookingIdInput.trim()}`
+                                        {bookingId
+                                            ? `Reference #${bookingId}`
                                             : "Awaiting booking reference"}
                                     </p>
                                 </div>
@@ -249,25 +361,37 @@ export default function CheckoutPage({ onRedirect = (url) => window.location.ass
 
                         {summaryItems.length > 0 ? (
                             <ul className="summary-item-list">
-                                {summaryItems.map((item, idx) => (
-                                    <li key={item.id ?? idx} className="summary-item">
-                                        <div>
-                                            <p className="summary-item-title">
-                                                {item.movieTitle || "Cinema Ticket"}
-                                            </p>
-                                            <p className="summary-item-meta">
-                                                {[item.theatre, item.showtime, item.seats]
-                                                    .filter(Boolean)
-                                                    .join(" · ")}
-                                            </p>
-                                        </div>
-                                        {item.priceFormatted && (
-                                            <span className="summary-item-price">
-                                                {item.priceFormatted}
-                                            </span>
-                                        )}
-                                    </li>
-                                ))}
+                                {summaryItems.map((item, idx) => {
+                                    const movieTitle =
+                                        item.movieTitle || item.title || "Cinema Ticket";
+                                    const posterUrl = item.posterUrl || item.poster || null;
+
+                                    return (
+                                        <li key={item.id ?? idx} className="summary-item">
+                                            <div className="summary-item-main">
+                                                <SummaryItemPoster
+                                                    posterUrl={posterUrl}
+                                                    title={movieTitle}
+                                                />
+                                                <div className="summary-item-info">
+                                                    <p className="summary-item-title">
+                                                        {movieTitle}
+                                                    </p>
+                                                    <p className="summary-item-meta">
+                                                        {[item.theatre, item.showtime, item.seats]
+                                                            .filter(Boolean)
+                                                            .join(" · ")}
+                                                    </p>
+                                                </div>
+                                            </div>
+                                            {item.priceFormatted && (
+                                                <span className="summary-item-price">
+                                                    {item.priceFormatted}
+                                                </span>
+                                            )}
+                                        </li>
+                                    );
+                                })}
                             </ul>
                         ) : (
                             <div className="summary-placeholder-box">
@@ -277,10 +401,8 @@ export default function CheckoutPage({ onRedirect = (url) => window.location.ass
                                 <p className="summary-placeholder-text">
                                     Your selected screening, seat numbers, and exact EUR total are
                                     locked to Booking{" "}
-                                    <strong>
-                                        {bookingIdInput.trim() ? `#${bookingIdInput.trim()}` : "ID"}
-                                    </strong>{" "}
-                                    and displayed on the Stripe payment screen.
+                                    <strong>{bookingId ? `#${bookingId}` : "ID"}</strong> and
+                                    displayed on the Stripe payment screen.
                                 </p>
                             </div>
                         )}
