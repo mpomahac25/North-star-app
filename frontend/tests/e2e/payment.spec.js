@@ -212,6 +212,9 @@ test.describe("Stripe Payment & Checkout Flow", () => {
     });
 
     test("Displays movie poster and locked booking summary on checkout", async ({ page }) => {
+        const posterDataUrl =
+            "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+
         await page.route(
             (url) => url.pathname === "/api/movies/42",
             (route) =>
@@ -221,7 +224,7 @@ test.describe("Stripe Payment & Checkout Flow", () => {
                     body: JSON.stringify({
                         id: 42,
                         title: "Drive",
-                        posterUrl: "https://example.com/drive-poster.jpg",
+                        posterUrl: posterDataUrl,
                     }),
                 }),
         );
@@ -230,23 +233,12 @@ test.describe("Stripe Payment & Checkout Flow", () => {
             "/checkout?bookingId=123&movieId=42&theatre=Rio%20Oulu&showtime=18:00&seats=A1,%20A2",
         );
 
-        await page.route("https://example.com/drive-poster.jpg", (route) =>
-            route.fulfill({
-                status: 200,
-                contentType: "image/png",
-                body: Buffer.from(
-                    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
-                    "base64",
-                ),
-            }),
-        );
-
         await expect(page.getByLabel("Booking ID")).toHaveText("#123");
         await expect(page.getByText("Drive")).toBeVisible();
         await expect(page.getByText("Rio Oulu · 18:00 · A1, A2")).toBeVisible();
 
         const poster = page.getByRole("img", { name: "Drive poster" });
         await expect(poster).toBeVisible();
-        await expect(poster).toHaveAttribute("src", "https://example.com/drive-poster.jpg");
+        await expect(poster).toHaveAttribute("src", posterDataUrl);
     });
 });
