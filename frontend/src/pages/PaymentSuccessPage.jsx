@@ -8,6 +8,17 @@ const ACTIVE_BOOKING_STORAGE_KEY = "rio_active_booking_id";
 const MAX_POLL_ATTEMPTS = 10;
 const POLL_INTERVAL_MS = 2000;
 
+function formatFinnishDate(isoValue) {
+    if (!isoValue) return "";
+    const parsed = new Date(isoValue);
+    if (Number.isNaN(parsed.getTime())) return "";
+
+    const day = String(parsed.getDate()).padStart(2, "0");
+    const month = String(parsed.getMonth() + 1).padStart(2, "0");
+    const year = parsed.getFullYear();
+    return `${day}.${month}.${year}`;
+}
+
 function formatStatusLabel(status) {
     switch (status) {
         case "paid":
@@ -95,6 +106,7 @@ function PaymentSuccessContent({ sessionId }) {
     const isPending =
         !errorMessage && (isChecking || status === "pending_payment" || status === "creating");
     const isUnsuccessful = !isPaid && !isPending && Boolean(status || errorMessage);
+    const formattedPaidAt = isPaid ? formatFinnishDate(paymentData?.paidAt) : "";
 
     const retryUrl = paymentData?.bookingId
         ? `/checkout?bookingId=${encodeURIComponent(paymentData.bookingId)}`
@@ -215,6 +227,13 @@ function PaymentSuccessContent({ sessionId }) {
                             </span>
                         </div>
 
+                        {formattedPaidAt && (
+                            <div className="result-detail-item">
+                                <span className="result-detail-label">Confirmed On</span>
+                                <span className="result-detail-value">{formattedPaidAt}</span>
+                            </div>
+                        )}
+
                         {paymentData?.paymentId && (
                             <div className="result-detail-item">
                                 <span className="result-detail-label">Payment Reference</span>
@@ -258,6 +277,10 @@ function PaymentSuccessContent({ sessionId }) {
                         )}
                     </div>
                 </section>
+                <footer className="payment-footer">
+                    <span>Rio Cinema</span>
+                    <span>Made for the big screen.</span>
+                </footer>
             </div>
         </div>
     );

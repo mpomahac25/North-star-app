@@ -246,8 +246,14 @@ export async function deleteAdminScreening(id) {
 export async function createPaymentCheckoutSession(bookingId) {
     const numericBookingId = Number(bookingId);
 
-    if (!Number.isInteger(numericBookingId) || numericBookingId < 1) {
-        throw new Error("A valid numeric Booking ID is required.");
+    if (
+        !Number.isSafeInteger(numericBookingId) ||
+        numericBookingId < 1 ||
+        numericBookingId > 2147483647
+    ) {
+        throw new Error(
+            "A valid numeric Booking ID is required. Maximum allowed value is 2147483647.",
+        );
     }
 
     return apiRequest("/api/payments/checkout-sessions", {

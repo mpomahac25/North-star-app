@@ -3,16 +3,25 @@ import { AlertTriangle, ArrowLeft, CreditCard } from "lucide-react";
 import "./CheckoutPage.css";
 
 const ACTIVE_BOOKING_STORAGE_KEY = "rio_active_booking_id";
+const MAX_BOOKING_ID = 2147483647;
+
+function isValidBookingIdString(value) {
+    if (typeof value !== "string") return false;
+    const trimmed = value.trim();
+    if (!/^\d+$/.test(trimmed)) return false;
+    const parsed = Number(trimmed);
+    return Number.isSafeInteger(parsed) && parsed >= 1 && parsed <= MAX_BOOKING_ID;
+}
 
 function resolveStoredBookingId(searchParams) {
     const queryId = searchParams.get("bookingId") || searchParams.get("booking_id");
-    if (queryId && /^\d+$/.test(queryId.trim())) {
+    if (queryId && isValidBookingIdString(queryId)) {
         return queryId.trim();
     }
 
     try {
         const storedId = window.sessionStorage.getItem(ACTIVE_BOOKING_STORAGE_KEY);
-        if (storedId && /^\d+$/.test(storedId.trim())) {
+        if (storedId && isValidBookingIdString(storedId)) {
             return storedId.trim();
         }
     } catch {
@@ -108,6 +117,10 @@ export default function PaymentCancelPage() {
                         </Link>
                     </div>
                 </section>
+                <footer className="payment-footer">
+                    <span>Rio Cinema</span>
+                    <span>Made for the big screen.</span>
+                </footer>
             </div>
         </div>
     );

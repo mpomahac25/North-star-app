@@ -73,6 +73,10 @@ test.describe("Stripe Payment & Checkout Flow", () => {
             "Please enter a valid positive numeric Booking ID.",
         );
 
+        await page.getByLabel("Booking ID").fill("2147483648");
+        await submitButton.click();
+        await expect(page.getByRole("alert")).toContainText("Maximum allowed value is 2147483647.");
+
         await page.route(
             (url) => url.pathname === "/api/payments/checkout-sessions",
             (route) =>
@@ -111,6 +115,7 @@ test.describe("Stripe Payment & Checkout Flow", () => {
                     body: JSON.stringify({
                         ...SAMPLE_SESSION,
                         status: isPaid ? "paid" : "pending_payment",
+                        paidAt: isPaid ? "2026-11-29T12:00:00.000Z" : null,
                     }),
                 });
             },
@@ -133,7 +138,9 @@ test.describe("Stripe Payment & Checkout Flow", () => {
         expect(statusChecks).toBeGreaterThan(checksBeforeWebhook);
         await expect(page.getByText("#123")).toBeVisible();
         await expect(page.getByText("Paid", { exact: true })).toBeVisible();
+        await expect(page.getByText("29.11.2026")).toBeVisible();
         await expect(page.getByText(SAMPLE_SESSION.paymentId)).toBeVisible();
+        await expect(page.getByText("Made for the big screen.")).toBeVisible();
     });
 
     test("Success page handles missing session_id and failed payment status", async ({ page }) => {
@@ -188,6 +195,7 @@ test.describe("Stripe Payment & Checkout Flow", () => {
             "Your booking has not been automatically cancelled",
         );
         await expect(page.getByText("#123")).toBeVisible();
+        await expect(page.getByText("Made for the big screen.")).toBeVisible();
 
         const hasHorizontalScroll = await page.evaluate(
             () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
