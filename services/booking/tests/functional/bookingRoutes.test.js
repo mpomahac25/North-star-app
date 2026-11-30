@@ -1,158 +1,87 @@
-import express from 'express';
-import request from 'supertest';
-import { createBookingRouter } from '../../routes/bookingRoutes.js';
-import { createBookingStore } from '../../services/bookingStore.js';
+import express from "express";
+import request from "supertest";
+import { createBookingRouter } from "../../routes/bookingRoutes.js";
 
-const INITIAL_TIME = Date.parse('2026-11-20T12:00:00Z');
-
-function setup() {
-    let currentTime = INITIAL_TIME;
-
-    const store = createBookingStore({
-        now: () => currentTime
-    });
-
+function createTestApp() {
     const app = express();
     app.use(express.json());
-    app.use(createBookingRouter({ store }));
-
-    return {
-        app,
-        advanceTime: milliseconds => {
-            currentTime += milliseconds;
-        }
-    };
+    app.use(createBookingRouter());
+    return app;
 }
 
-async function createBooking(app, seats = [{ row: 3, number: 5 }]) {
-    return request(app)
-        .post('/internal/bookings')
-        .send({
-            screeningId: 7,
-            email: 'guest@example.com',
-            seats
-        });
-}
+const BOOKING = {
+    screeningId: 7,
+    email: "guest@example.com",
+    capacity: 100,
+    seats: [{ row: 3, number: 5 }, { row: 3, number: 6 }]
+};
 
-describe('Booking checkout preparation', () => {
-    test('creates a booking with a 15-minute selection hold', async () => {
-        const { app } = setup();
-
-        const response = await createBooking(app, [
-            { row: 3, number: 5 },
-            { row: 3, number: 6 }
-        ]).expect(201);
-
-        expect(response.body).toMatchObject({
-            bookingId: 1,
-            screeningId: 7,
-            amountCents: 2500,
-            currency: 'eur',
-            status: 'held',
-            selectionExpiresAt: '2026-11-20T12:15:00.000Z'
-        });
-    });
-
-    test('starts a new 10-minute payment window', async () => {
-        const { app } = setup();
-
-        const booking = await createBooking(app).expect(201);
-
-        const response = await request(app)
-            .post(`/internal/bookings/${booking.body.bookingId}/checkout/prepare`)
-            .send({})
+describe("Booking validation API", () => {
+    test("accepts a valid booking request", async () => {
+        const response = await request(createTestApp())
+            .post("/internal/bookings/validate")
+            .send(BOOKING)
             .expect(200);
-
-        expect(response.body).toMatchObject({
-            bookingId: 1,
-            amountCents: 1250,
-            currency: 'eur',
-            paymentExpiresAt: '2026-11-20T12:10:00.000Z'
-        });
-
-        expect(response.body.checkoutAttemptId).toEqual(
-            expect.any(String)
-        );
+        expect(response.body).toEqual({ valid: true });
     });
 
-    test('repeated preparation does not extend the payment deadline', async () => {
-        const { app, advanceTime } = setup();
-
-        const booking = await createBooking(app).expect(201);
-        const url = `/internal/bookings/${booking.body.bookingId}/checkout/prepare`;
-
-        const first = await request(app).post(url).send({}).expect(200);
-
-        advanceTime(5 * 60 * 1000);
-
-        const second = await request(app).post(url).send({}).expect(200);
-
-        expect(second.body.checkoutAttemptId).toBe(
-            first.body.checkoutAttemptId
-        );
-
-        expect(second.body.paymentExpiresAt).toBe(
-            first.body.paymentExpiresAt
-        );
+    test("rejects duplicate seats", async () => {
+        const response = await request(createTestApp())
+            .post("/internal/bookings/validate")
+            .send({ ...BOOKING, seats: [{ row: 3, number: 5 }, { row: 3, number: 5 }] })
+            .expect(400);
+        expect(response.body.error.code).toBe("DUPLICATE_SEATS");
     });
 
-    test('rejects checkout after the selection hold expires', async () => {
-        const { app, advanceTime } = setup();
-
-        const booking = await createBooking(app).expect(201);
-
-        advanceTime(15 * 60 * 1000);
-
-        const response = await request(app)
-            .post(`/internal/bookings/${booking.body.bookingId}/checkout/prepare`)
-            .send({})
+    test("rejects the cinema-reserved seat", async () => {
+        const response = await request(createTestApp())
+            .post("/internal/bookings/validate")
+            .send({ ...BOOKING, seats: [{ row: 1, number: 1 }] })
             .expect(409);
-
-        expect(response.body.error.code).toBe('SELECTION_EXPIRED');
+        expect(response.body.error.code).toBe("SEAT_RESERVED");
     });
 
-    test('rejects conflicting seat selections', async () => {
-        const { app } = setup();
-
-        await createBooking(app).expect(201);
-
-        const response = await createBooking(app).expect(409);
-
-        expect(response.body.error.code).toBe('SEATS_UNAVAILABLE');
+    test("rejects invalid seat coordinates", async () => {
+        const response = await request(createTestApp())
+            .post("/internal/bookings/validate")
+            .send({ ...BOOKING, seats: [{ row: 13, number: 5 }] })
+            .expect(400);
+        expect(response.body.error.code).toBe("INVALID_SEATS");
     });
 
-    test('retains seat protection after an unresolved payment deadline', async () => {
-        const { app, advanceTime } = setup();
-
-        const booking = await createBooking(app).expect(201);
-
-        await request(app)
-            .post(`/internal/bookings/${booking.body.bookingId}/checkout/prepare`)
-            .send({})
+    test("allows Checkout near the original hold deadline", async () => {
+        const response = await request(createTestApp())
+            .post("/internal/bookings/checkout/validate")
+            .send({
+                status: "held",
+                holdExpiresAt: new Date(Date.now() + 2 * 60 * 1000).toISOString(),
+                paymentExpiresAt: null
+            })
             .expect(200);
-
-        advanceTime(10 * 60 * 1000);
-
-        const retry = await request(app)
-            .post(`/internal/bookings/${booking.body.bookingId}/checkout/prepare`)
-            .send({})
-            .expect(409);
-
-        expect(retry.body.error.code).toBe('PAYMENT_WINDOW_EXPIRED');
-
-        const conflict = await createBooking(app).expect(409);
-
-        expect(conflict.body.error.code).toBe('SEATS_UNAVAILABLE');
+        expect(response.body).toEqual({ valid: true });
     });
 
-    test('rejects unknown bookings', async () => {
-        const { app } = setup();
+    test("rejects expired selection holds", async () => {
+        const response = await request(createTestApp())
+            .post("/internal/bookings/checkout/validate")
+            .send({ status: "held", holdExpiresAt: new Date(Date.now() - 60000).toISOString() })
+            .expect(409);
+        expect(response.body.error.code).toBe("SELECTION_EXPIRED");
+    });
 
-        const response = await request(app)
-            .post('/internal/bookings/999/checkout/prepare')
-            .send({})
-            .expect(404);
+    test("accepts pending-to-paid transitions", async () => {
+        const response = await request(createTestApp())
+            .post("/internal/bookings/payment-result/validate")
+            .send({ currentStatus: "pending_payment", status: "paid" })
+            .expect(200);
+        expect(response.body).toEqual({ valid: true });
+    });
 
-        expect(response.body.error.code).toBe('BOOKING_NOT_FOUND');
+    test("rejects expired-to-paid transitions", async () => {
+        const response = await request(createTestApp())
+            .post("/internal/bookings/payment-result/validate")
+            .send({ currentStatus: "expired", status: "paid" })
+            .expect(409);
+        expect(response.body.error.code).toBe("INVALID_BOOKING_TRANSITION");
     });
 });

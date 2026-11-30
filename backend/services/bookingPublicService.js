@@ -1,0 +1,84 @@
+import {
+    findScreeningForBooking,
+    findScreeningForBookingForUpdate,
+    listOccupiedSeatsForScreening
+} from "../dao/booking/bookingReadDao.js";
+
+import {
+    withBookingTransaction,
+    expireHeldBookingsForScreening
+} from "../dao/booking/bookingWriteDao.js";
+
+import {
+    BookingPersistenceError,
+    createHeldBooking
+} from "./bookingPersistenceService.js";
+
+import { validateBookingRequest } from "./bookingRulesClient.js";
+
+export async function createPublicBooking(input, {
+    findScreening = findScreeningForBooking,
+    validate = validateBookingRequest,
+    create = createHeldBooking
+} = {}) {
+    const screeningId = input?.screeningId;
+
+    if (!Number.isSafeInteger(screeningId) || screeningId < 1 || screeningId > 2147483647) {
+        throw new BookingPersistenceError(400, "INVALID_SCREENING_ID", "A valid screening ID is required.");
+    }
+
+    const screening = await findScreening(screeningId);
+
+    if (!screening) {
+        throw new BookingPersistenceError(404, "SCREENING_NOT_FOUND", "The screening was not found.");
+    }
+
+    await validate({
+        screeningId,
+        email: input.email,
+        seats: input.seats,
+        capacity: screening.capacity
+    });
+
+    const result = await create({
+        screeningId,
+        email: input.email,
+        seats: input.seats
+    });
+
+    return {
+        ...result,
+        selectionExpiresAt: result.holdExpiresAt
+    };
+}
+
+export async function getScreeningSeatAvailability(screeningId, {
+    transaction = withBookingTransaction,
+    findScreening = findScreeningForBookingForUpdate,
+    expireHolds = expireHeldBookingsForScreening,
+    listOccupied = listOccupiedSeatsForScreening,
+    now = Date.now
+} = {}) {
+    if (!Number.isSafeInteger(screeningId) || screeningId < 1 || screeningId > 2147483647) {
+        throw new BookingPersistenceError(400, "INVALID_SCREENING_ID", "A valid screening ID is required.");
+    }
+
+    return transaction(async client => {
+        const screening = await findScreening(screeningId, client);
+
+        if (!screening) {
+            throw new BookingPersistenceError(404, "SCREENING_NOT_FOUND", "The screening was not found.");
+        }
+
+        await expireHolds(screeningId, new Date(now()), client);
+
+        const occupiedSeats = await listOccupied(screeningId, client);
+
+        return {
+            screeningId,
+            capacity: screening.capacity,
+            occupiedSeats,
+            reservedSeats: [{ row: 1, number: 1 }]
+        };
+    });
+}

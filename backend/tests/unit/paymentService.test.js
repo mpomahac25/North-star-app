@@ -1,115 +1,79 @@
-import { jest } from '@jest/globals';
-import {
-    prepareBookingForPayment
-} from '../../services/paymentService.js';
+import { jest } from "@jest/globals";
+import { prepareBookingForPayment } from "../../services/paymentService.js";
+import { BookingRulesClientError } from "../../services/bookingRulesClient.js";
 
-const BOOKING_URL = 'http://booking:3002';
-
-const paymentDetails = {
+const CHECKOUT_ID = "b37ed126-fd9a-430c-b9e1-0c82fc3a976e";
+const BOOKING = {
+    id: 123,
+    screeningId: 7,
+    status: "held",
+    holdExpiresAt: new Date("2026-11-26T12:15:00Z"),
+    paymentExpiresAt: null
+};
+const DETAILS = {
     bookingId: 123,
-    checkoutAttemptId: 'b37ed126-fd9a-430c-b9e1-0c82fc3a976e',
-    email: 'guest@example.com',
+    checkoutAttemptId: CHECKOUT_ID,
+    email: "guest@example.com",
     amountCents: 2500,
-    currency: 'eur',
-    paymentExpiresAt: '2026-11-20T12:10:00.000Z'
+    currency: "eur",
+    paymentExpiresAt: "2026-11-26T12:23:00.000Z"
 };
 
-function jsonResponse(body, status = 200) {
-    return new Response(JSON.stringify(body), {
-        status,
-        headers: {
-            'Content-Type': 'application/json'
-        }
-    });
+function createDependencies() {
+    return {
+        findBooking: jest.fn(async () => BOOKING),
+        validateCheckout: jest.fn(async () => ({ valid: true })),
+        prepare: jest.fn(async () => DETAILS)
+    };
 }
 
-describe('Backend payment preparation', () => {
-    test('requests payment details from the booking service', async () => {
-        const request = jest.fn(async () => jsonResponse(paymentDetails));
-
-        const result = await prepareBookingForPayment(123, {
-            bookingUrl: BOOKING_URL,
-            request
-        });
-
-        expect(result).toEqual(paymentDetails);
-
-        expect(request).toHaveBeenCalledTimes(1);
-
-        const [url, options] = request.mock.calls[0];
-
-        expect(url.toString()).toBe(
-            'http://booking:3002/internal/bookings/123/checkout/prepare'
-        );
-
-        expect(options.method).toBe('POST');
+describe("Persistent payment preparation", () => {
+    test("validates the booking before preparing Checkout", async () => {
+        const dependencies = createDependencies();
+        const result = await prepareBookingForPayment(123, dependencies);
+        expect(result).toEqual(DETAILS);
+        expect(dependencies.validateCheckout).toHaveBeenCalledWith({
+            status: "held",
+            holdExpiresAt: BOOKING.holdExpiresAt,
+            paymentExpiresAt: null
+        }, expect.objectContaining({ request: expect.any(Function), bookingUrl: expect.any(String) }));
+        expect(dependencies.prepare).toHaveBeenCalledWith(123);
     });
 
-    test('preserves booking rejection responses', async () => {
-        const request = jest.fn(async () => jsonResponse({
-            error: {
-                code: 'SELECTION_EXPIRED',
-                message: 'The seat selection hold has expired.'
-            }
-        }, 409));
-
-        await expect(
-            prepareBookingForPayment(123, {
-                bookingUrl: BOOKING_URL,
-                request
-            })
-        ).rejects.toMatchObject({
-            status: 409,
-            code: 'SELECTION_EXPIRED'
+    test("rejects unknown bookings", async () => {
+        const dependencies = createDependencies();
+        dependencies.findBooking.mockResolvedValue(null);
+        await expect(prepareBookingForPayment(123, dependencies)).rejects.toMatchObject({
+            status: 404, code: "BOOKING_NOT_FOUND"
         });
+        expect(dependencies.validateCheckout).not.toHaveBeenCalled();
+        expect(dependencies.prepare).not.toHaveBeenCalled();
     });
 
-    test('rejects invalid booking identifiers', async () => {
-        const request = jest.fn();
-
-        await expect(
-            prepareBookingForPayment(-1, {
-                bookingUrl: BOOKING_URL,
-                request
-            })
-        ).rejects.toMatchObject({
-            status: 400,
-            code: 'INVALID_BOOKING_ID'
+    test("preserves booking validation errors", async () => {
+        const dependencies = createDependencies();
+        dependencies.validateCheckout.mockRejectedValue(new BookingRulesClientError(
+            409, "SELECTION_EXPIRED", "The seat selection hold has expired."
+        ));
+        await expect(prepareBookingForPayment(123, dependencies)).rejects.toMatchObject({
+            status: 409, code: "SELECTION_EXPIRED"
         });
-
-        expect(request).not.toHaveBeenCalled();
+        expect(dependencies.prepare).not.toHaveBeenCalled();
     });
 
-    test('handles booking service unavailability', async () => {
-        const request = jest.fn(async () => {
-            throw new Error('Connection refused');
-        });
-
-        await expect(
-            prepareBookingForPayment(123, {
-                bookingUrl: BOOKING_URL,
-                request
-            })
-        ).rejects.toMatchObject({
-            status: 502,
-            code: 'BOOKING_SERVICE_UNAVAILABLE'
+    test("rejects malformed persistent payment details", async () => {
+        const dependencies = createDependencies();
+        dependencies.prepare.mockResolvedValue({ ...DETAILS, amountCents: -100 });
+        await expect(prepareBookingForPayment(123, dependencies)).rejects.toMatchObject({
+            status: 502, code: "INVALID_BOOKING_RESPONSE"
         });
     });
 
-    test('rejects malformed payment details', async () => {
-        const request = jest.fn(async () => jsonResponse({
-            ...paymentDetails,
-            amountCents: -100
-        }));
-
-        await expect(
-            prepareBookingForPayment(123, {
-                bookingUrl: BOOKING_URL,
-                request
-            })
-        ).rejects.toMatchObject({
-            status: 502,
-            code: 'INVALID_BOOKING_RESPONSE'
+    test("rejects invalid booking identifiers", async () => {
+        const dependencies = createDependencies();
+        await expect(prepareBookingForPayment(-1, dependencies)).rejects.toMatchObject({
+            status: 400, code: "INVALID_BOOKING_ID"
         });
+        expect(dependencies.findBooking).not.toHaveBeenCalled();
     });
 });

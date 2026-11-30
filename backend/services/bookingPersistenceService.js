@@ -1,0 +1,206 @@
+import { randomUUID } from "node:crypto";
+
+import {
+    findBookingById,
+    findBookingByIdForUpdate,
+    findScreeningForBookingForUpdate,
+    listOccupiedSeatsForScreening
+} from "../dao/booking/bookingReadDao.js";
+
+import {
+    withBookingTransaction,
+    expireHeldBookingsForScreening,
+    insertHeldBooking,
+    insertBookingSeats,
+    startBookingCheckout
+} from "../dao/booking/bookingWriteDao.js";
+
+const HOLD_DURATION_MS = 15 * 60 * 1000;
+const PAYMENT_DURATION_MS = 10 * 60 * 1000;
+
+export class BookingPersistenceError extends Error {
+    constructor(status, code, message) {
+        super(message);
+        this.status = status;
+        this.code = code;
+    }
+}
+
+function validateBookingInput({ screeningId, email, seats }) {
+    if (!Number.isSafeInteger(screeningId) || screeningId < 1 || screeningId > 2147483647) {
+        throw new BookingPersistenceError(400, "INVALID_SCREENING_ID", "A valid screening ID is required.");
+    }
+
+    if (typeof email !== "string" || !email.trim() || email.length > 255) {
+        throw new BookingPersistenceError(400, "INVALID_EMAIL", "A valid customer email is required.");
+    }
+
+    if (!Array.isArray(seats) || seats.length === 0) {
+        throw new BookingPersistenceError(400, "INVALID_SEATS", "At least one seat must be selected.");
+    }
+
+    const selected = new Set();
+
+    for (const seat of seats) {
+        if (!Number.isSafeInteger(seat?.row) || seat.row < 1 ||
+            !Number.isSafeInteger(seat?.number) || seat.number < 1) {
+            throw new BookingPersistenceError(400, "INVALID_SEATS", "Seat coordinates must be positive integers.");
+        }
+
+        const key = `${seat.row}:${seat.number}`;
+
+        if (selected.has(key)) {
+            throw new BookingPersistenceError(400, "DUPLICATE_SEAT", "The same seat cannot be selected twice.");
+        }
+
+        selected.add(key);
+    }
+}
+
+export async function createHeldBooking(booking, {
+    transaction = withBookingTransaction,
+    findScreening = findScreeningForBookingForUpdate,
+    expireHolds = expireHeldBookingsForScreening,
+    listOccupiedSeats = listOccupiedSeatsForScreening,
+    createOrder = insertHeldBooking,
+    createSeats = insertBookingSeats,
+    now = Date.now
+} = {}) {
+    validateBookingInput(booking);
+    const currentTime = new Date(now());
+
+    return transaction(async client => {
+        const screening = await findScreening(booking.screeningId, client);
+
+        if (!screening) {
+            throw new BookingPersistenceError(404, "SCREENING_NOT_FOUND", "The screening was not found.");
+        }
+
+        if (new Date(screening.startTime).getTime() <= currentTime.getTime()) {
+            throw new BookingPersistenceError(409, "SCREENING_STARTED", "The screening is no longer available for booking.");
+        }
+
+        if (booking.seats.length > screening.capacity) {
+            throw new BookingPersistenceError(400, "TOO_MANY_SEATS", "The selected seat count exceeds room capacity.");
+        }
+
+        await expireHolds(booking.screeningId, currentTime, client);
+        const occupiedSeats = await listOccupiedSeats(booking.screeningId, client);
+        const occupied = new Set(occupiedSeats.map(seat => `${seat.row}:${seat.number}`));
+
+        for (const seat of booking.seats) {
+            if (occupied.has(`${seat.row}:${seat.number}`)) {
+                throw new BookingPersistenceError(409, "SEAT_UNAVAILABLE", "One or more selected seats are unavailable.");
+            }
+        }
+
+        if (!Number.isSafeInteger(screening.priceCents) || screening.priceCents <= 0) {
+            throw new BookingPersistenceError(409, "INVALID_SCREENING_PRICE", "The screening does not have a valid ticket price.");
+        }
+
+        const amountCents = screening.priceCents * booking.seats.length;
+
+        if (!Number.isSafeInteger(amountCents) || amountCents < 50) {
+            throw new BookingPersistenceError(409, "INVALID_BOOKING_AMOUNT", "The booking amount is not valid for Checkout.");
+        }
+
+        const holdExpiresAt = new Date(currentTime.getTime() + HOLD_DURATION_MS);
+        const bookingId = await createOrder({
+            screeningId: booking.screeningId,
+            email: booking.email.trim(),
+            userId: booking.userId ?? null,
+            amountCents,
+            currency: "eur",
+            holdExpiresAt
+        }, client);
+
+        await createSeats({
+            bookingId,
+            screeningId: booking.screeningId,
+            seats: booking.seats,
+            unitPriceCents: screening.priceCents
+        }, client);
+
+        return {
+            bookingId,
+            screeningId: booking.screeningId,
+            email: booking.email.trim(),
+            seats: booking.seats,
+            amountCents,
+            currency: "eur",
+            status: "held",
+            holdExpiresAt: holdExpiresAt.toISOString()
+        };
+    });
+}
+
+export async function preparePersistedBookingCheckout(bookingId, {
+    transaction = withBookingTransaction,
+    findBooking = findBookingById,
+    lockBooking = findBookingByIdForUpdate,
+    lockScreening = findScreeningForBookingForUpdate,
+    expireHolds = expireHeldBookingsForScreening,
+    startCheckout = startBookingCheckout,
+    now = Date.now,
+    createId = randomUUID
+} = {}) {
+    if (!Number.isSafeInteger(bookingId) || bookingId < 1 || bookingId > 2147483647) {
+        throw new BookingPersistenceError(400, "INVALID_BOOKING_ID", "A valid booking ID is required.");
+    }
+
+    const currentTime = new Date(now());
+    const existing = await findBooking(bookingId);
+
+    if (!existing) {
+        throw new BookingPersistenceError(404, "BOOKING_NOT_FOUND", "The booking was not found.");
+    }
+
+    return transaction(async client => {
+        const screening = await lockScreening(existing.screeningId, client);
+
+        if (!screening) {
+            throw new BookingPersistenceError(404, "SCREENING_NOT_FOUND", "The screening was not found.");
+        }
+
+        await expireHolds(existing.screeningId, currentTime, client);
+        const booking = await lockBooking(bookingId, client);
+
+        if (!booking) {
+            throw new BookingPersistenceError(404, "BOOKING_NOT_FOUND", "The booking was not found.");
+        }
+
+        if (booking.status === "pending_payment" && booking.checkoutAttemptId &&
+            new Date(booking.paymentExpiresAt).getTime() > currentTime.getTime()) {
+            return {
+                bookingId,
+                checkoutAttemptId: booking.checkoutAttemptId,
+                email: booking.email,
+                amountCents: booking.amountCents,
+                currency: booking.currency,
+                paymentExpiresAt: new Date(booking.paymentExpiresAt).toISOString()
+            };
+        }
+
+        if (booking.status !== "held" ||
+            new Date(booking.holdExpiresAt).getTime() <= currentTime.getTime()) {
+            throw new BookingPersistenceError(409, "BOOKING_NOT_AVAILABLE", "The booking is no longer available for Checkout.");
+        }
+
+        const checkoutAttemptId = createId();
+        const paymentExpiresAt = new Date(currentTime.getTime() + PAYMENT_DURATION_MS);
+        const updated = await startCheckout({ bookingId, checkoutAttemptId, paymentExpiresAt }, client);
+
+        if (!updated) {
+            throw new BookingPersistenceError(409, "BOOKING_STATE_CHANGED", "The booking state changed during Checkout preparation.");
+        }
+
+        return {
+            bookingId,
+            checkoutAttemptId,
+            email: booking.email,
+            amountCents: booking.amountCents,
+            currency: booking.currency,
+            paymentExpiresAt: paymentExpiresAt.toISOString()
+        };
+    });
+}
