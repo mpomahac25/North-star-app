@@ -343,11 +343,46 @@ export default function AdminPage() {
     );
 
     const isAutoPremiere = useMemo(() => {
-        const movieIdNum = Number(selectedMovieId);
-        return !scheduledScreenings.some(
-            (s) => s.movieId === movieIdNum && s.id !== editingScreeningId,
-        );
-    }, [scheduledScreenings, selectedMovieId, editingScreeningId]);
+        if (!selectedMovieId || !screeningDate || !screeningStartTime) {
+            return false;
+        }
+
+        const movieId = Number(selectedMovieId);
+        const proposedStart = `${screeningDate}T${screeningStartTime}`;
+
+        return !scheduledScreenings.some((screening) => {
+            if (
+                screening.movieId !== movieId ||
+                screening.id === editingScreeningId
+            ) {
+                return false;
+            }
+
+            const existingStart =
+                `${screening.date}T${screening.startTime}`;
+
+            if (existingStart < proposedStart) {
+                return true;
+            }
+
+            // If both screenings start simultaneously,
+            // the existing screening with the smaller ID wins.
+            if (existingStart === proposedStart) {
+                return (
+                    editingScreeningId === null ||
+                    screening.id < editingScreeningId
+                );
+            }
+
+            return false;
+        });
+    }, [
+        scheduledScreenings,
+        selectedMovieId,
+        editingScreeningId,
+        screeningDate,
+        screeningStartTime,
+    ]);
 
     const refreshAdminData = async (preferredCity = selectedLocation, preferredRoomId = selectedRoomId) => {
         const data = await fetchAdminDashboardInitialData();
@@ -1148,14 +1183,14 @@ export default function AdminPage() {
                                         <div className="admin-premiere-box">
                                             <div>
                                                 <p className="admin-premiere-title">
-                                                    {isAutoPremiere
-                                                        ? "First Screening Ever (Automatic)"
-                                                        : "Standard Screening Pricing"}
+                                                        {isAutoPremiere
+                                                            ? "Premiere Screening (Automatic)"
+                                                            : "Standard Screening Pricing"}
                                                 </p>
                                                 <p className="admin-premiere-sub">
-                                                    {isAutoPremiere
-                                                        ? "+15% premiere surcharge (€14.95) · No prior screenings in database"
-                                                        : "Standard ticket price (€13.00) · Movie already has scheduled screenings"}
+                                                        {isAutoPremiere
+                                                            ? "+15% premiere surcharge (€14.95) · Earliest scheduled screening"
+                                                            : "Standard ticket price (€13.00) · An earlier screening is scheduled"}
                                                 </p>
                                             </div>
 

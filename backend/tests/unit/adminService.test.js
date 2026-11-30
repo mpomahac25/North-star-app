@@ -270,6 +270,7 @@ describe("adminService unit tests", () => {
         ["ROOM_NOT_FOUND", 404],
         ["SCREENING_OVERLAP", 409],
         ["ROOM_CAPACITY_EXCEEDED", 409],
+        ["PREMIERE_PRICE_LOCKED", 409],
         ["OWNER_SEAT_UNAVAILABLE", 503],
         ["UNEXPECTED_DB_FLAG", 500],
     ])("createAdminScreening maps DAO error %s to HTTP %i", async (daoError, expectedStatus) => {
@@ -317,6 +318,27 @@ describe("adminService unit tests", () => {
         await expect(updateAdminScreening(5, payload)).resolves.toEqual(updated);
     });
 
+    test("updateAdminScreening rejects changes that would reprice reserved screenings", async () => {
+        const payload = {
+            movieId: 1,
+            roomId: 1,
+            date: futureIsoDate(20),
+            startTime: "18:00",
+        };
+
+        mockWriteDao.updateAdminScreeningById.mockResolvedValue({
+            error: "PREMIERE_PRICE_LOCKED",
+        });
+
+        await expect(
+            updateAdminScreening(5, payload),
+        ).rejects.toMatchObject({
+            name: "AdminServiceError",
+            status: 409,
+            code: "PREMIERE_PRICE_LOCKED",
+        });
+    });
+
     test("deleteAdminScreening maps SCREENING_HAS_SALES to 409 and returns deleted object on success", async () => {
         mockWriteDao.deleteAdminScreeningById.mockResolvedValueOnce({
             error: "SCREENING_HAS_SALES",
@@ -328,6 +350,20 @@ describe("adminService unit tests", () => {
 
         mockWriteDao.deleteAdminScreeningById.mockResolvedValueOnce({ deleted: true, id: 8 });
         await expect(deleteAdminScreening(8)).resolves.toEqual({ deleted: true, id: 8 });
+    });
+
+    test("deleteAdminScreening rejects deletion that would reprice reserved screenings", async () => {
+        mockWriteDao.deleteAdminScreeningById.mockResolvedValue({
+            error: "PREMIERE_PRICE_LOCKED",
+        });
+
+        await expect(
+            deleteAdminScreening(5),
+        ).rejects.toMatchObject({
+            name: "AdminServiceError",
+            status: 409,
+            code: "PREMIERE_PRICE_LOCKED",
+        });
     });
 
     test("importAdminMovie validates IMDb ID, title, and release year", async () => {

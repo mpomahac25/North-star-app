@@ -199,6 +199,12 @@ function mapDaoError(errorCode) {
                 409,
                 "SCREENING_HAS_SALES",
             );
+        case "PREMIERE_PRICE_LOCKED":
+            throw new AdminServiceError(
+                "Cannot change premiere pricing because an affected screening already has customer reservations.",
+                409,
+                "PREMIERE_PRICE_LOCKED",
+            );
         case "ROOM_CAPACITY_EXCEEDED":
             throw new AdminServiceError(
                 "Room capacity cannot be smaller than tickets already sold.",
