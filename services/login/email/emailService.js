@@ -7,7 +7,7 @@ const REQUIRED_ENV_KEYS = [
   "GOOGLE_CLIENT_SECRET",
   "GMAIL_REFRESH_TOKEN",
   "GMAIL_SENDER_EMAIL",
-  "APP_BASE_URL",
+  "FRONTEND_URL",
 ];
 
 export class EmailConfigurationError extends Error {
@@ -43,12 +43,12 @@ export function assertEmailConfigured() {
 
   let baseUrl;
   try {
-    baseUrl = new URL(process.env.APP_BASE_URL);
+      baseUrl = new URL(process.env.FRONTEND_URL);
   } catch {
-    throw new EmailConfigurationError("APP_BASE_URL must be a valid URL.");
+      throw new EmailConfigurationError("FRONTEND_URL must be a valid URL.");
   }
   if (!["http:", "https:"].includes(baseUrl.protocol)) {
-    throw new EmailConfigurationError("APP_BASE_URL must use HTTP or HTTPS.");
+      throw new EmailConfigurationError("FRONTEND_URL must use HTTP or HTTPS.");
   }
 
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(process.env.GMAIL_SENDER_EMAIL)) {

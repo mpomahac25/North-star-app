@@ -128,7 +128,6 @@ function createDeployment(component) {
             `${publicBaseUrl}/api/auth/google/callback`;
 
         environment.FRONTEND_URL = publicBaseUrl;
-        environment.APP_BASE_URL = publicBaseUrl;
 
         environment.GMAIL_SENDER_EMAIL = "riotheaters@gmail.com";
         environment.GMAIL_SENDER_NAME = "Rio Theaters";

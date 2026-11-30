@@ -25,7 +25,7 @@ function createVerificationToken() {
 
 function buildVerificationUrl(token) {
   assertEmailConfigured();
-  const url = new URL("/verify-email", process.env.APP_BASE_URL);
+    const url = new URL("/verify-email", process.env.FRONTEND_URL);
   url.searchParams.set("token", token);
   return url.href;
 }

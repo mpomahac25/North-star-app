@@ -7,7 +7,7 @@ const emailEnvironment = [
   "GOOGLE_CLIENT_SECRET",
   "GMAIL_REFRESH_TOKEN",
   "GMAIL_SENDER_EMAIL",
-  "APP_BASE_URL",
+  "FRONTEND_URL",
 ];
 const previousEnvironment = new Map(
   emailEnvironment.map((key) => [key, process.env[key]]),
@@ -18,7 +18,7 @@ function configureEmail() {
   process.env.GOOGLE_CLIENT_SECRET = "test-client-secret";
   process.env.GMAIL_REFRESH_TOKEN = "test-refresh-token";
   process.env.GMAIL_SENDER_EMAIL = "rio@example.test";
-  process.env.APP_BASE_URL = "http://localhost:3000/";
+  process.env.FRONTEND_URL = "http://localhost:3000/";
 }
 
 afterEach(() => {
