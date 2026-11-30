@@ -88,6 +88,7 @@ export function createPasswordAuthHandlers(
           return res.status(403).json({
             code: "EMAIL_VERIFICATION_REQUIRED",
             error: "Verify your email address before signing in.",
+            email: user.email,
           });
         }
         const session = await persistence.createSession(

@@ -81,6 +81,7 @@ describe("Password authentication", () => {
       .expect(403);
 
     expect(response.body.code).toBe("EMAIL_VERIFICATION_REQUIRED");
+    expect(response.body.email).toBe("viewer@example.test");
     expect(persistence.createSession).not.toHaveBeenCalled();
   });
 

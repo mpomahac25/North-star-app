@@ -10,11 +10,11 @@ test.describe("Header authentication controls", () => {
     page,
   }) => {
     await page.route("**/api/auth/me", (route) =>
-      route.fulfill({
-        status: 401,
-        contentType: "application/json",
-        body: JSON.stringify({ error: "Authentication required." }),
-      }),
+        route.fulfill({
+          status: 401,
+          contentType: "application/json",
+          body: JSON.stringify({ error: "Authentication required." }),
+        }),
     );
     await page.route("**/api/movies", (route) =>
       route.fulfill({
@@ -107,6 +107,64 @@ test.describe("Header authentication controls", () => {
     ).toHaveAttribute("href", "/api/auth/google");
   });
 
+  test("explains how to continue when Google email belongs to an existing account", async ({
+    page,
+  }) => {
+    await page.route("**/api/auth/me", (route) =>
+    route.fulfill({
+      status: 401,
+      contentType: "application/json",
+      body: JSON.stringify({ error: "Authentication required." }),
+    }),
+    );
+
+    await page.goto("/login?authError=google-account-exists");
+
+    await expect(
+      page.getByRole("status").filter({
+        hasText: "Google sign-in found an existing Rio account",
+      }),
+    ).toBeVisible();
+    await expect(page.getByLabel("Username or email")).toBeVisible();
+    await expect(page.getByLabel("Password")).toBeVisible();
+  });
+
+  test("offers sign-in after registration conflicts with an existing account", async ({
+    page,
+  }) => {
+    await page.route("**/api/auth/me", (route) =>
+      route.fulfill({
+        status: 401,
+        contentType: "application/json",
+        body: JSON.stringify({ error: "Authentication required." }),
+      }),
+    );
+    await page.route("**/api/auth/register", (route) =>
+      route.fulfill({
+        status: 409,
+        contentType: "application/json",
+        body: JSON.stringify({
+          error: "An account with that username or email already exists.",
+        }),
+      }),
+    );
+
+    await page.goto("/register");
+    await page.getByLabel("Username").fill("existing-user");
+    await page.getByLabel("Email").fill("existing@example.test");
+    await page.getByLabel("Password").fill("RioTestPassword!123");
+    await page.getByRole("button", { name: "Create account" }).click();
+
+    await expect(
+      page.getByRole("alert").filter({
+        hasText: "An account with that username or email already exists.",
+      }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "Sign in to your account" }),
+    ).toHaveAttribute("href", "/login");
+  });
+
   test("shows the verification flow and supports requesting another email", async ({
     page,
   }) => {
@@ -149,7 +207,7 @@ test.describe("Header authentication controls", () => {
 
     await expect(page).toHaveURL(/\/verify-email$/);
     await expect(page.getByRole("status")).toContainText("Check your inbox");
-    await expect(page.getByLabel("Email")).toHaveCount(0);
+    await expect(page.locator('input[type="email"]')).toHaveCount(0);
     expect(registrationRequestBody).toMatchObject({
       email: "viewer@example.test",
     });
@@ -177,7 +235,7 @@ test.describe("Header authentication controls", () => {
     );
 
     await page.goto(`/verify-email?token=${"a".repeat(64)}`);
-    await expect(page.getByLabel("Email")).toHaveCount(0);
+    await expect(page.locator('input[type="email"]')).toHaveCount(0);
     await expect(
       page.getByRole("button", { name: "Resend verification email" }),
     ).toHaveCount(0);
@@ -185,6 +243,52 @@ test.describe("Header authentication controls", () => {
     await expect(page.getByRole("status")).toContainText(
       "Your email is verified",
     );
+  });
+
+  test("allows resending verification after signing in with a username", async ({
+    page,
+  }) => {
+    let resendRequestBody;
+    await page.route("**/api/auth/me", (route) =>
+      route.fulfill({
+        status: 401,
+        contentType: "application/json",
+        body: JSON.stringify({ error: "Authentication required." }),
+      }),
+    );
+    await page.route("**/api/auth/login", (route) =>
+      route.fulfill({
+        status: 403,
+        contentType: "application/json",
+        body: JSON.stringify({
+          code: "EMAIL_VERIFICATION_REQUIRED",
+          error: "Verify your email address before signing in.",
+          email: "viewer@example.test",
+        }),
+      }),
+    );
+    await page.route("**/api/auth/resend-verification", (route) => {
+      resendRequestBody = route.request().postDataJSON();
+      return route.fulfill({
+        status: 202,
+        contentType: "application/json",
+        body: JSON.stringify({
+          message:
+            "If the address belongs to an unverified account, a verification email will be sent.",
+        }),
+      });
+    });
+
+    await page.goto("/login");
+    await page.getByLabel("Username or email").fill("viewer");
+    await page.getByLabel("Password").fill("RioTestPassword!123");
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await page.getByRole("link", { name: "Request a verification email" }).click();
+    await page
+      .getByRole("button", { name: "Resend verification email" })
+      .click();
+
+    expect(resendRequestBody).toEqual({ email: "viewer@example.test" });
   });
 
   test("requires verification for password registration through the real services", async ({

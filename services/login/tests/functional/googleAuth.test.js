@@ -178,9 +178,11 @@ describe("Google OAuth HTTP flow", () => {
 
     const response = await agent
       .get("/api/auth/google/callback?code=auth-code&state=state-123")
-      .expect(409);
+      .expect(302);
 
-    expect(response.body.error).toMatch(/already has an account/i);
+    expect(response.headers.location).toBe(
+      "http://localhost:3000/login?authError=google-account-exists",
+    );
     expect(persistenceMocks.createSession).not.toHaveBeenCalled();
     expect(response.headers["set-cookie"].join(" ")).not.toContain(
       "rio_session=",

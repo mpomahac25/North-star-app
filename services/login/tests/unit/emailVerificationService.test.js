@@ -5,8 +5,6 @@ import { createEmailVerificationService } from "../../email/emailVerificationSer
 const emailEnvironment = [
   "GOOGLE_CLIENT_ID",
   "GOOGLE_CLIENT_SECRET",
-  "GMAIL_CLIENT_ID",
-  "GMAIL_CLIENT_SECRET",
   "GMAIL_REFRESH_TOKEN",
   "GMAIL_SENDER_EMAIL",
   "APP_BASE_URL",
@@ -16,8 +14,6 @@ const previousEnvironment = new Map(
 );
 
 function configureEmail() {
-  delete process.env.GMAIL_CLIENT_ID;
-  delete process.env.GMAIL_CLIENT_SECRET;
   process.env.GOOGLE_CLIENT_ID = "test-client-id";
   process.env.GOOGLE_CLIENT_SECRET = "test-client-secret";
   process.env.GMAIL_REFRESH_TOKEN = "test-refresh-token";

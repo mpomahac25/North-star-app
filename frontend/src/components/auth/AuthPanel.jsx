@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import "./AuthPanel.css";
 
 function GoogleMark() {
@@ -33,18 +33,29 @@ function GoogleMark() {
 export default function AuthPanel({ mode, onAuthenticated }) {
   const isRegistration = mode === "register";
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const hasGoogleAccountConflict =
+    !isRegistration &&
+    searchParams.get("authError") === "google-account-exists";
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [registrationConflict, setRegistrationConflict] = useState(false);
   const [verificationRequired, setVerificationRequired] = useState(false);
-  const verificationEmail = isRegistration ? email : identifier;
+  const [unverifiedEmail, setUnverifiedEmail] = useState("");
+  const verificationEmail = isRegistration
+    ? email
+    : identifier.includes("@")
+      ? identifier
+      : unverifiedEmail;
 
   async function handleSubmit(event) {
     event.preventDefault();
     setError("");
+    setRegistrationConflict(false);
     setIsSubmitting(true);
 
     const endpoint = isRegistration ? "/api/auth/register" : "/api/auth/login";
@@ -65,11 +76,18 @@ export default function AuthPanel({ mode, onAuthenticated }) {
       const result = await response.json().catch(() => ({}));
 
       if (!response.ok) {
+        setRegistrationConflict(isRegistration && response.status === 409);
         if (
           result.code === "EMAIL_VERIFICATION_REQUIRED" ||
           result.code === "VERIFICATION_EMAIL_FAILED"
         ) {
           setVerificationRequired(true);
+          setUnverifiedEmail(
+            typeof result.email === "string" ? result.email : "",
+          );
+        } else {
+          setVerificationRequired(false);
+          setUnverifiedEmail("");
         }
         throw new Error(
           typeof result.error === "string"
@@ -114,6 +132,15 @@ export default function AuthPanel({ mode, onAuthenticated }) {
             ? "Create an account to keep your cinema experience in one place."
             : "Sign in to continue to your Rio Theaters account."}
         </p>
+        {hasGoogleAccountConflict && (
+          <p className="auth-notice" role="status">
+            Google sign-in found an existing Rio account for this email. For
+            your security, Google is not linked automatically. Sign in below
+            with that account's username or email and password. If the account
+            is unverified, you can request a verification link after submitting
+            your password.
+          </p>
+        )}
 
         <form className="auth-form" onSubmit={handleSubmit}>
           {isRegistration ? (
@@ -167,6 +194,12 @@ export default function AuthPanel({ mode, onAuthenticated }) {
           {error && (
             <p className="auth-error" role="alert">
               {error}
+            </p>
+          )}
+          {registrationConflict && (
+            <p className="auth-helper">
+              Already registered?{" "}
+              <Link to="/login">Sign in to your account</Link>.
             </p>
           )}
           {verificationRequired && (

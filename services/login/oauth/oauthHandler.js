@@ -135,6 +135,12 @@ export function createGoogleAuthHandlers() {
       } catch (error) {
         clearOauthCookies(res);
         if (error.status === 409) {
+          const frontendUrl = process.env.FRONTEND_URL?.trim();
+          if (frontendUrl) {
+            const loginUrl = new URL("/login", frontendUrl);
+            loginUrl.searchParams.set("authError", "google-account-exists");
+            return res.redirect(loginUrl.href);
+          }
           return res.status(409).json({
             error:
               "This email already has an account. Sign in with that account first.",

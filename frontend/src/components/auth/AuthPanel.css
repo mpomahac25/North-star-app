@@ -35,6 +35,17 @@
   line-height: 1.6;
 }
 
+.auth-notice {
+  margin: 0 0 20px;
+  padding: 12px 14px;
+  border: 1px solid var(--bg-card-border);
+  border-radius: 8px;
+  background: var(--bg-main);
+  color: var(--text-main);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
 .auth-form {
   display: grid;
   gap: 10px;
@@ -151,11 +162,29 @@
   text-align: center;
 }
 
+.auth-helper {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.auth-helper a {
+  color: var(--text-main);
+  font-weight: 600;
+  text-decoration-color: var(--red-velvet);
+  text-underline-offset: 3px;
+}
+
 .auth-switch a {
   color: var(--text-main);
   font-weight: 600;
   text-decoration-color: var(--red-velvet);
   text-underline-offset: 3px;
+}
+
+.auth-helper a:focus-visible {
+  outline: 2px solid var(--red-velvet);
+  outline-offset: 3px;
 }
 
 @media (max-width: 480px) {
