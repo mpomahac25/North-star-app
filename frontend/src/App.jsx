@@ -3,6 +3,7 @@ import HomePage from "./pages/HomePage";
 import ExplorePage from "./pages/ExplorePage";
 import DetailsPage from "./pages/DetailsPage";
 import AdminPage from "./pages/AdminPage";
+import SelectSeatsPage from "./pages/SelectSeatsPage";
 import TopNav from "./components/layout/TopNav";
 import BottomNav from "./components/layout/BottomNav";
 
@@ -16,14 +17,7 @@ export default function App() {
                     <Route path="/explore" element={<ExplorePage />} />
                     <Route path="/details/:id" element={<DetailsPage />} />
                     <Route path="/admin" element={<AdminPage />} />
-                    <Route
-                        path="/seats/:id"
-                        element={
-                            <div style={{ padding: 20, textAlign: "center" }}>
-                                Select Seats Page (In Progress)
-                            </div>
-                        }
-                    />
+                    <Route path="/seats/:id" element={<SelectSeatsPage />} />{" "}
                     <Route
                         path="/cart"
                         element={
