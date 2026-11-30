@@ -1,0 +1,241 @@
+import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import pg from "pg";
+import { afterAll, beforeAll, describe, expect, test } from "@jest/globals";
+
+import { findBookingById, listBookingSeats, listOccupiedSeatsForScreening } from "../../dao/booking/bookingReadDao.js";
+import {
+    withBookingTransaction,
+    insertBookingSeats,
+    updateBookingPaymentResult,
+    expireInactiveBookings
+} from "../../dao/booking/bookingWriteDao.js";
+import {
+    createHeldBooking,
+    preparePersistedBookingCheckout
+} from "../../services/bookingPersistenceService.js";
+
+const databaseUrl = process.env.DB_TEST_URL;
+
+if (!databaseUrl) {
+    throw new Error("DB_TEST_URL is required for PostgreSQL integration tests.");
+}
+
+const schemaName = `booking_test_${randomUUID().replaceAll("-", "")}`;
+const adminPool = new pg.Pool({ connectionString: databaseUrl, connectionTimeoutMillis: 5000 });
+const databasePool = new pg.Pool({
+    connectionString: databaseUrl,
+    options: `-c search_path=${schemaName}`,
+    connectionTimeoutMillis: 5000
+});
+let schemaCreated = false;
+
+const transaction = operation => withBookingTransaction(operation, databasePool);
+
+async function seedScreening() {
+    const movie = await databasePool.query(
+        "INSERT INTO movies (title, duration_minutes) VALUES ($1, 120) RETURNING id",
+        [`Booking test ${randomUUID()}`]
+    );
+    const theatre = await databasePool.query(
+        "INSERT INTO theatres (name, city, address) VALUES ($1, 'Oulu', 'Test address') RETURNING id",
+        [`Theatre ${randomUUID()}`]
+    );
+    const room = await databasePool.query(
+        "INSERT INTO rooms (theatre_id, name, capacity) VALUES ($1, 'Room A', 100) RETURNING id",
+        [theatre.rows[0].id]
+    );
+    const screening = await databasePool.query(
+        `INSERT INTO screenings
+            (movie_id, room_id, start_time, end_time, ticket_price)
+         VALUES ($1, $2, NOW() + INTERVAL '1 day',
+                 NOW() + INTERVAL '1 day 2 hours', 12.50)
+         RETURNING id`,
+        [movie.rows[0].id, room.rows[0].id]
+    );
+    return screening.rows[0].id;
+}
+
+function createBooking(screeningId, email, seats = [{ row: 3, number: 5 }], now = Date.now()) {
+    return createHeldBooking({ screeningId, email, seats }, {
+        transaction,
+        now: () => now
+    });
+}
+
+function prepareCheckout(bookingId, now) {
+    return preparePersistedBookingCheckout(bookingId, {
+        transaction,
+        findBooking: id => findBookingById(id, databasePool),
+        now: () => now
+    });
+}
+
+describe("Persistent booking lifecycle with PostgreSQL", () => {
+    beforeAll(async () => {
+        await adminPool.query(`CREATE SCHEMA "${schemaName}"`);
+        schemaCreated = true;
+
+        for (const migrationName of [
+            "V001__initial_schema.sql",
+            "V002__payment.sql",
+            "V009__booking_persistence.sql"
+        ]) {
+            const sql = await readFile(
+                new URL(`../../../db/migrations/${migrationName}`, import.meta.url),
+                "utf8"
+            );
+            await databasePool.query(sql);
+        }
+    }, 30000);
+
+    afterAll(async () => {
+        try {
+            await databasePool.end();
+        } finally {
+            try {
+                if (schemaCreated) {
+                    await adminPool.query(`DROP SCHEMA "${schemaName}" CASCADE`);
+                }
+            } finally {
+                await adminPool.end();
+            }
+        }
+    }, 30000);
+
+    test("creates a guest order and all requested seats atomically", async () => {
+        const screeningId = await seedScreening();
+        const result = await createBooking(screeningId, `${randomUUID()}@example.test`, [
+            { row: 3, number: 5 },
+            { row: 3, number: 6 }
+        ]);
+
+        const order = await findBookingById(result.bookingId, databasePool);
+        const seats = await listBookingSeats(result.bookingId, databasePool);
+
+        expect(order).toMatchObject({
+            id: result.bookingId,
+            screeningId,
+            status: "held",
+            amountCents: 2500,
+            currency: "eur"
+        });
+        expect(order.userId).toBeNull();
+        expect(seats.map(seat => [seat.row, seat.number])).toEqual([[3, 5], [3, 6]]);
+        expect(seats.every(seat => seat.releasedAt === null)).toBe(true);
+    });
+
+    test("concurrent requests cannot book the same seat twice", async () => {
+        const screeningId = await seedScreening();
+        const results = await Promise.allSettled([
+            createBooking(screeningId, `${randomUUID()}@example.test`),
+            createBooking(screeningId, `${randomUUID()}@example.test`)
+        ]);
+
+        expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
+        const rejection = results.find(result => result.status === "rejected");
+        expect(rejection.reason).toMatchObject({
+            status: 409,
+            code: "SEAT_UNAVAILABLE"
+        });
+        expect(await listOccupiedSeatsForScreening(screeningId, databasePool))
+            .toEqual([{ row: 3, number: 5 }]);
+    });
+
+    test("rolls back both the order and seats after a write failure", async () => {
+        const screeningId = await seedScreening();
+        const email = `${randomUUID()}@example.test`;
+
+        await expect(createHeldBooking({
+            screeningId,
+            email,
+            seats: [{ row: 3, number: 5 }]
+        }, {
+            transaction,
+            createSeats: async (details, client) => {
+                await insertBookingSeats(details, client);
+                throw new Error("Simulated post-insert failure");
+            }
+        })).rejects.toThrow("Simulated post-insert failure");
+
+        const result = await databasePool.query(
+            "SELECT COUNT(*)::integer AS count FROM orders WHERE guest_email = $1",
+            [email]
+        );
+        expect(result.rows[0].count).toBe(0);
+        expect(await listOccupiedSeatsForScreening(screeningId, databasePool))
+            .toEqual([]);
+    });
+
+    test("Checkout grants ten new minutes without releasing the original seat", async () => {
+        const screeningId = await seedScreening();
+        const selectionTime = Date.now();
+        const booking = await createBooking(
+            screeningId,
+            `${randomUUID()}@example.test`,
+            [{ row: 3, number: 5 }],
+            selectionTime
+        );
+
+        const checkoutTime = selectionTime + 13 * 60 * 1000;
+        const checkout = await prepareCheckout(booking.bookingId, checkoutTime);
+
+        expect(Date.parse(checkout.paymentExpiresAt)).toBe(
+            checkoutTime + 10 * 60 * 1000
+        );
+
+        const order = await findBookingById(booking.bookingId, databasePool);
+        expect(order.status).toBe("pending_payment");
+        expect(order.checkoutAttemptId).toBe(checkout.checkoutAttemptId);
+        expect(await listOccupiedSeatsForScreening(screeningId, databasePool))
+            .toEqual([{ row: 3, number: 5 }]);
+    });
+
+    test("a confirmed expired payment releases seats for another customer", async () => {
+        const screeningId = await seedScreening();
+        const selectionTime = Date.now();
+        const booking = await createBooking(
+            screeningId,
+            `${randomUUID()}@example.test`,
+            [{ row: 3, number: 5 }],
+            selectionTime
+        );
+        const checkout = await prepareCheckout(booking.bookingId, selectionTime);
+
+        const changed = await transaction(client => updateBookingPaymentResult({
+            bookingId: booking.bookingId,
+            checkoutAttemptId: checkout.checkoutAttemptId,
+            expectedStatus: "pending_payment",
+            status: "expired"
+        }, client));
+        expect(changed).toBe(true);
+
+        const replacement = await createBooking(
+            screeningId,
+            `${randomUUID()}@example.test`
+        );
+        expect(replacement.bookingId).not.toBe(booking.bookingId);
+        expect(await listOccupiedSeatsForScreening(screeningId, databasePool))
+            .toEqual([{ row: 3, number: 5 }]);
+    });
+
+    test("abandoned checkout with no attempt expires and releases seats", async () => {
+        const screeningId = await seedScreening();
+        const selectionTime = Date.now();
+        const booking = await createBooking(
+            screeningId,
+            `${randomUUID()}@example.test`,
+            [{ row: 3, number: 5 }],
+            selectionTime
+        );
+        const checkout = await prepareCheckout(booking.bookingId, selectionTime);
+        const expiration = await expireInactiveBookings({
+            now: new Date(Date.parse(checkout.paymentExpiresAt) + 60 * 1000)
+        }, databasePool);
+
+        expect(expiration.orphanedCheckoutExpired).toBe(1);
+        expect(expiration.seatsReleased).toBe(1);
+        expect(await listOccupiedSeatsForScreening(screeningId, databasePool))
+            .toEqual([]);
+    });
+});
