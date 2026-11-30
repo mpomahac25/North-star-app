@@ -129,7 +129,7 @@ test.describe("Header authentication controls", () => {
     await expect(page.getByLabel("Password")).toBeVisible();
   });
 
-  test("offers sign-in after registration conflicts with an existing account", async ({
+  test("shows password requirements and offers sign-in after registration conflicts", async ({
     page,
   }) => {
     await page.route("**/api/auth/me", (route) =>
@@ -150,9 +150,24 @@ test.describe("Header authentication controls", () => {
     );
 
     await page.goto("/register");
+    const passwordInput = page.getByLabel("Password");
+    const passwordRequirements = page.locator("#auth-password-hint li");
+    await expect(passwordInput).toHaveAttribute("minlength", "12");
+    await expect(passwordRequirements).toHaveCount(5);
     await page.getByLabel("Username").fill("existing-user");
     await page.getByLabel("Email").fill("existing@example.test");
-    await page.getByLabel("Password").fill("RioTestPassword!123");
+    await passwordInput.fill("RioTestPassword!123");
+    for (const requirement of [
+      "12 to 128 characters",
+      "At least one uppercase letter",
+      "At least one lowercase letter",
+      "At least one number",
+      "At least one symbol",
+    ]) {
+      await expect(
+        passwordRequirements.filter({ hasText: requirement }),
+      ).toHaveClass(/is-met/);
+    }
     await page.getByRole("button", { name: "Create account" }).click();
 
     await expect(

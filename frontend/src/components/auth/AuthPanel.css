@@ -75,6 +75,34 @@
   outline-offset: 1px;
 }
 
+.auth-password-requirements {
+  margin: -4px 0 4px;
+  padding: 0;
+  list-style: none;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.auth-password-requirements li::before {
+  display: inline-block;
+  width: 18px;
+  color: var(--text-muted-dark);
+  content: "○";
+}
+
+.auth-password-requirements li.is-met::before {
+  color: var(--gold-warm);
+  content: "✓";
+}
+
+.auth-password-hint {
+  margin: -4px 0 4px;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
 .auth-submit-button {
   min-height: 48px;
   margin-top: 4px;

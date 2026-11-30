@@ -51,7 +51,7 @@ describe("Password authentication", () => {
       .send({
         username: user.username,
         email: user.email,
-        password: "RioTestPassword!123",
+        password: "Calm violet evenings 7!",
       })
       .expect(202);
 
@@ -61,6 +61,42 @@ describe("Password authentication", () => {
       user,
     );
     expect(persistence.createSession).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    "12345678",
+    "Password!123",
+    "123456789012",
+    "aaaaaaaaaaaa",
+    "secure word 123!",
+    "SECURE WORD 123!",
+    "Secure word only!",
+    "SecureWord12345",
+  ])("rejects weak registration password %s", async (password) => {
+    const persistence = {
+      createPasswordUser: jest.fn(),
+    };
+    const emailVerification = {
+      assertConfigured: jest.fn(),
+      sendAccountVerificationEmail: jest.fn(),
+    };
+    const app = createApp(persistence, emailVerification);
+
+    const response = await request(app)
+      .post("/api/auth/register")
+      .send({
+        username: "viewer",
+        email: "viewer@example.test",
+        password,
+      })
+      .expect(400);
+
+    expect(response.body.code).toBe("PASSWORD_REQUIREMENTS_NOT_MET");
+    expect(response.body.error).toMatch(
+      /uppercase letter.*lowercase letter.*number.*symbol/i,
+    );
+    expect(persistence.createPasswordUser).not.toHaveBeenCalled();
+    expect(emailVerification.assertConfigured).not.toHaveBeenCalled();
   });
 
   test("does not create a session for a password account with unverified email", async () => {

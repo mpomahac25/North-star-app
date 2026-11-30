@@ -51,6 +51,26 @@ export default function AuthPanel({ mode, onAuthenticated }) {
     : identifier.includes("@")
       ? identifier
       : unverifiedEmail;
+  const normalizedPassword = password.normalize("NFKC");
+  const passwordRequirements = [
+    {
+      label: "12 to 128 characters",
+      met: password.length >= 12 && password.length <= 128,
+    },
+    {
+      label: "At least one uppercase letter",
+      met: /\p{Lu}/u.test(normalizedPassword),
+    },
+    {
+      label: "At least one lowercase letter",
+      met: /\p{Ll}/u.test(normalizedPassword),
+    },
+    { label: "At least one number", met: /\p{Nd}/u.test(normalizedPassword) },
+    {
+      label: "At least one symbol",
+      met: /[\p{P}\p{S}]/u.test(normalizedPassword),
+    },
+  ];
 
   async function handleSubmit(event) {
     event.preventDefault();
@@ -184,12 +204,37 @@ export default function AuthPanel({ mode, onAuthenticated }) {
             autoComplete={isRegistration ? "new-password" : "current-password"}
             id="auth-password"
             maxLength={128}
-            minLength={isRegistration ? 8 : undefined}
+            minLength={isRegistration ? 12 : undefined}
             onChange={(event) => setPassword(event.target.value)}
+            aria-describedby={
+              isRegistration
+                ? "auth-password-hint auth-password-common-hint"
+                : undefined
+            }
             required
             type="password"
             value={password}
           />
+          {isRegistration && (
+            <>
+              <ul
+                className="auth-password-requirements"
+                id="auth-password-hint"
+              >
+                {passwordRequirements.map(({ label, met }) => (
+                  <li className={met ? "is-met" : ""} key={label}>
+                    {label}
+                  </li>
+                ))}
+              </ul>
+              <p
+                className="auth-password-hint"
+                id="auth-password-common-hint"
+              >
+                Common and predictable passwords are not allowed.
+              </p>
+            </>
+          )}
 
           {error && (
             <p className="auth-error" role="alert">

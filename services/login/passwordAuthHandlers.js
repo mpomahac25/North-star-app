@@ -6,6 +6,59 @@ import {
 } from "./authCookies.js";
 import { createEmailVerificationService } from "./email/emailVerificationService.js";
 
+const PASSWORD_MIN_LENGTH = 12;
+const WEAK_PASSWORDS = new Set([
+  "password123",
+  "password1234",
+  "password12345",
+  "password123456",
+  "qwerty123",
+  "qwerty123456",
+  "qwertyuiop12",
+  "letmein123",
+  "letmein12345",
+  "welcome123",
+  "welcome12345",
+  "admin123",
+  "admin123456",
+  "iloveyou123",
+  "iloveyou1234",
+  "monkey123456",
+  "dragon123456",
+  "sunshine1234",
+  "football1234",
+  "baseball1234",
+  "changeme12345",
+  "abc123abc123",
+]);
+
+function meetsPasswordRequirements(password) {
+  if (
+    typeof password !== "string" ||
+    password.length < PASSWORD_MIN_LENGTH ||
+    password.length > 128 ||
+    !password.trim()
+  ) {
+    return false;
+  }
+
+  const normalizedPassword = password.normalize("NFKC");
+  const compactPassword = normalizedPassword
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
+  return (
+    /\p{Lu}/u.test(normalizedPassword) &&
+    /\p{Ll}/u.test(normalizedPassword) &&
+    /\p{Nd}/u.test(normalizedPassword) &&
+    /[\p{P}\p{S}]/u.test(normalizedPassword) &&
+    !WEAK_PASSWORDS.has(compactPassword) &&
+    !/(.)\1{7,}/u.test(normalizedPassword) &&
+    !/(?:012345|123456|234567|345678|456789|987654|876543|765432|654321|543210|abcdef|fedcba|qwerty|asdfgh|zxcvbn)/.test(
+      compactPassword,
+    )
+  );
+}
+
 function validCredentials(identifier, password) {
   return (
     typeof identifier === "string" &&
@@ -17,17 +70,14 @@ function validCredentials(identifier, password) {
   );
 }
 
-function validRegistration({ username, email, password }) {
+function validRegistrationDetails({ username, email }) {
   return (
     typeof username === "string" &&
     username.trim().length > 0 &&
     username.trim().length <= 50 &&
     typeof email === "string" &&
     email.trim().length <= 255 &&
-    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) &&
-    typeof password === "string" &&
-    password.length >= 8 &&
-    password.length <= 128
+    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
   );
 }
 
@@ -38,10 +88,16 @@ export function createPasswordAuthHandlers(
   return {
     async register(req, res, next) {
       const { username, email, password } = req.body ?? {};
-      if (!validRegistration({ username, email, password })) {
+      if (!validRegistrationDetails({ username, email })) {
         return res.status(400).json({
+          error: "A username and valid email are required.",
+        });
+      }
+      if (!meetsPasswordRequirements(password)) {
+        return res.status(400).json({
+          code: "PASSWORD_REQUIREMENTS_NOT_MET",
           error:
-            "Username, valid email, and a password of 8 to 128 characters are required.",
+            "Password must be 12 to 128 characters and include an uppercase letter, a lowercase letter, a number, and a symbol. Avoid common or predictable passwords.",
         });
       }
 
