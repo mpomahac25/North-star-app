@@ -16,10 +16,13 @@ function isUniqueViolationError(error) {
 
 function mapScreeningRow(row) {
     const ticketPrice = Number(row.ticket_price);
+
     return {
         id: row.id,
         movieId: row.movie_id,
         movieTitle: row.movie_title,
+        roomId: row.room_id,
+        theatreName: row.theatre_name,
         city: row.city,
         roomName: row.room_name,
         capacity: row.capacity,
@@ -50,28 +53,38 @@ function mapRoomRow(row) {
     };
 }
 
-async function resolveRoomAndWindow(client, { movieId, city, roomName, date, startTime }) {
+async function resolveRoomAndWindow(
+    client,
+    { movieId, roomId, date, startTime },
+) {
     const roomRes = await client.query(
-        `SELECT r.id AS room_id, r.capacity AS room_capacity, t.timezone
+        `SELECT
+            r.id AS room_id,
+            r.capacity AS room_capacity,
+            t.timezone
          FROM rooms r
          JOIN theatres t ON t.id = r.theatre_id
-         WHERE LOWER(t.city) = LOWER($1) AND LOWER(r.name) = LOWER($2)
-         ORDER BY t.id ASC, r.id ASC
-         LIMIT 1`,
-        [city, roomName],
+         WHERE r.id = $1`,
+        [roomId],
     );
 
     if (roomRes.rows.length === 0) {
         return { error: "ROOM_NOT_FOUND" };
     }
 
-    const { room_id: roomId, room_capacity: roomCapacity, timezone } = roomRes.rows[0];
+    const {
+        room_id: resolvedRoomId,
+        room_capacity: roomCapacity,
+        timezone,
+    } = roomRes.rows[0];
+
     const localTimestamp = `${date} ${startTime}:00`;
 
     const windowRes = await client.query(
         `SELECT
             ($1::timestamp AT TIME ZONE $2) AS start_ts,
-            ($1::timestamp AT TIME ZONE $2) + (m.duration_minutes * INTERVAL '1 minute') AS end_ts
+            ($1::timestamp AT TIME ZONE $2)
+                + (m.duration_minutes * INTERVAL '1 minute') AS end_ts
          FROM movies m
          WHERE m.id = $3`,
         [localTimestamp, timezone, movieId],
@@ -82,7 +95,7 @@ async function resolveRoomAndWindow(client, { movieId, city, roomName, date, sta
     }
 
     return {
-        roomId,
+        roomId: resolvedRoomId,
         roomCapacity,
         startTs: windowRes.rows[0].start_ts,
         endTs: windowRes.rows[0].end_ts,
@@ -95,6 +108,8 @@ async function findScreeningById(client, screeningId) {
             s.id,
             s.movie_id,
             m.title AS movie_title,
+            r.id AS room_id,
+            t.name AS theatre_name,
             t.city,
             r.name AS room_name,
             r.capacity,

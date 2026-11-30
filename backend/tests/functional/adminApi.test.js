@@ -110,7 +110,16 @@ describe("Admin API routes functional tests", () => {
     });
 
     test("GET /api/admin/screenings returns 200 with scheduled screenings", async () => {
-        const screenings = [{ id: 4, city: "Oulu", roomName: "Room 1", startTime: "18:00" }];
+        const screenings = [
+            {
+                id: 4,
+                roomId: 1,
+                theatreName: "Rio Cinema Oulu",
+                city: "Oulu",
+                roomName: "Room 1",
+                startTime: "18:00",
+            },
+        ];
         mockAdminService.getAdminScreenings.mockResolvedValueOnce(screenings);
 
         const res = await request(app).get("/api/admin/screenings").set("Cookie", ADMIN_COOKIE);
@@ -119,7 +128,15 @@ describe("Admin API routes functional tests", () => {
     });
 
     test("POST /api/admin/screenings returns 201 on creation and 409 on schedule overlap", async () => {
-        const created = { id: 10, movieId: 1, city: "Oulu", roomName: "Room 1", ticketPrice: 13 };
+        const created = {
+            id: 10,
+            movieId: 1,
+            roomId: 1,
+            theatreName: "Rio Cinema Oulu",
+            city: "Oulu",
+            roomName: "Room 1",
+            ticketPrice: 13,
+        };
         mockAdminService.createAdminScreening.mockResolvedValueOnce(created);
 
         const okRes = await request(app)
@@ -127,8 +144,7 @@ describe("Admin API routes functional tests", () => {
             .set("Cookie", ADMIN_COOKIE)
             .send({
                 movieId: 1,
-                city: "Oulu",
-                roomName: "Room 1",
+                roomId: 1,
                 date: "2026-12-01",
                 startTime: "18:00",
             });
@@ -165,13 +181,25 @@ describe("Admin API routes functional tests", () => {
         expect(badRes.body.error.code).toBe("INVALID_SCREENING_ID");
         expect(mockAdminService.updateAdminScreening).not.toHaveBeenCalled();
 
-        const updated = { id: 7, city: "Tampere", roomName: "Room 2", ticketPrice: 14.95 };
+        const updated = {
+            id: 7,
+            roomId: 4,
+            theatreName: "Rio Cinema Tampere",
+            city: "Tampere",
+            roomName: "Room 2",
+            ticketPrice: 14.95,
+        };
         mockAdminService.updateAdminScreening.mockResolvedValueOnce(updated);
 
         const okRes = await request(app)
             .put("/api/admin/screenings/7")
             .set("Cookie", ADMIN_COOKIE)
-            .send({ city: "Tampere" });
+            .send({
+                movieId: 2,
+                roomId: 4,
+                date: "2026-12-01",
+                startTime: "18:00",
+            });
         expect(okRes.status).toBe(200);
         expect(okRes.body).toEqual(updated);
     });

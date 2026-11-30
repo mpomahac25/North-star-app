@@ -4,10 +4,13 @@ const BASE_TICKET_PRICE = 13.0;
 
 function mapScreeningRow(row) {
     const ticketPrice = Number(row.ticket_price);
+
     return {
         id: row.id,
         movieId: row.movie_id,
         movieTitle: row.movie_title,
+        roomId: row.room_id,
+        theatreName: row.theatre_name,
         city: row.city,
         roomName: row.room_name,
         capacity: row.capacity,
@@ -68,6 +71,8 @@ export async function listAdminScreenings(database = pool) {
             s.id,
             s.movie_id,
             m.title AS movie_title,
+            r.id AS room_id,
+            t.name AS theatre_name,
             t.city,
             r.name AS room_name,
             r.capacity,

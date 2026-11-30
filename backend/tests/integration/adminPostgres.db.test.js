@@ -52,6 +52,7 @@ function futureIsoDate(daysAhead = 30) {
 
 describe("Admin PostgreSQL integration tests", () => {
     let testMovieId;
+    let roomIds = {};
     let schemaCreated = false;
     const createdScreeningIds = [];
     const createdOrderIds = [];
@@ -129,6 +130,19 @@ describe("Admin PostgreSQL integration tests", () => {
              RETURNING id`,
         );
         testMovieId = movieRes.rows[0].id;
+
+        const seededTheatres = await listAdminTheatres(databasePool);
+
+        for (const theatre of seededTheatres) {
+            for (const room of theatre.rooms) {
+                roomIds[`${theatre.city}:${room.name}`] = room.id;
+            }
+        }
+
+        expect(roomIds["Oulu:Room 1"]).toEqual(expect.any(Number));
+        expect(roomIds["Oulu:Room 2"]).toEqual(expect.any(Number));
+        expect(roomIds["Tampere:Room 1"]).toEqual(expect.any(Number));
+        expect(roomIds["Tampere:Room 2"]).toEqual(expect.any(Number));
     }, 30000);
 
     afterEach(async () => {
@@ -210,8 +224,7 @@ describe("Admin PostgreSQL integration tests", () => {
                 const result = await insertAdminScreening(
                     {
                         movieId: testMovieId,
-                        city: "Oulu",
-                        roomName: "Room 1",
+                        roomId: roomIds["Oulu:Room 1"],
                         date: futureIsoDate(60),
                         startTime: "18:00",
                     },
@@ -239,8 +252,7 @@ describe("Admin PostgreSQL integration tests", () => {
         const result = await insertAdminScreening(
             {
                 movieId: testMovieId,
-                city: "Oulu",
-                roomName: "Room 1",
+                roomId: roomIds["Oulu:Room 1"],
                 date: screeningDate,
                 startTime: "18:00",
             },
@@ -251,6 +263,8 @@ describe("Admin PostgreSQL integration tests", () => {
         expect(result.screening).toMatchObject({
             movieId: testMovieId,
             movieTitle: "[TEST] Rio Admin Integration Movie",
+            roomId: roomIds["Oulu:Room 1"],
+            theatreName: "Rio Cinema Oulu",
             city: "Oulu",
             roomName: "Room 1",
             capacity: 100,
@@ -288,8 +302,7 @@ describe("Admin PostgreSQL integration tests", () => {
         const result = await insertAdminScreening(
             {
                 movieId: testMovieId,
-                city: "Oulu",
-                roomName: "Room 1",
+                roomId: roomIds["Oulu:Room 1"],
                 date: screeningDate,
                 startTime: "18:00",
             },
@@ -313,8 +326,7 @@ describe("Admin PostgreSQL integration tests", () => {
         const second = await insertAdminScreening(
             {
                 movieId: testMovieId,
-                city: "Tampere",
-                roomName: "Room 2",
+                roomId: roomIds["Tampere:Room 2"],
                 date: screeningDate,
                 startTime: "19:00",
             },
@@ -333,8 +345,7 @@ describe("Admin PostgreSQL integration tests", () => {
         const first = await insertAdminScreening(
             {
                 movieId: testMovieId,
-                city: "Tampere",
-                roomName: "Room 1",
+                roomId: roomIds["Tampere:Room 1"],
                 date: screeningDate,
                 startTime: "16:00",
             },
@@ -345,8 +356,7 @@ describe("Admin PostgreSQL integration tests", () => {
         const overlap = await insertAdminScreening(
             {
                 movieId: testMovieId,
-                city: "Tampere",
-                roomName: "Room 1",
+                roomId: roomIds["Tampere:Room 1"],
                 date: screeningDate,
                 startTime: "17:30",
             },
@@ -357,8 +367,7 @@ describe("Admin PostgreSQL integration tests", () => {
         const insufficientTurnaround = await insertAdminScreening(
             {
                 movieId: testMovieId,
-                city: "Tampere",
-                roomName: "Room 1",
+                roomId: roomIds["Tampere:Room 1"],
                 date: screeningDate,
                 startTime: "18:44",
             },
@@ -371,8 +380,7 @@ describe("Admin PostgreSQL integration tests", () => {
         const nextAvailable = await insertAdminScreening(
             {
                 movieId: testMovieId,
-                city: "Tampere",
-                roomName: "Room 1",
+                roomId: roomIds["Tampere:Room 1"],
                 date: screeningDate,
                 startTime: "18:45",
             },
@@ -384,8 +392,7 @@ describe("Admin PostgreSQL integration tests", () => {
         const otherRoom = await insertAdminScreening(
             {
                 movieId: testMovieId,
-                city: "Tampere",
-                roomName: "Room 2",
+                roomId: roomIds["Tampere:Room 2"],
                 date: screeningDate,
                 startTime: "16:30",
             },
@@ -395,14 +402,137 @@ describe("Admin PostgreSQL integration tests", () => {
         createdScreeningIds.push(otherRoom.screening.id);
     });
 
+    test("uses the correct room when two theatres in the same city have identical room names", async () => {
+        const createdTheatre = await insertAdminTheatre(
+            {
+                name: "Rio Cinema Oulu Central",
+                city: "Oulu",
+                address: "Testikatu 25",
+            },
+            databasePool,
+        );
+
+        const theatreId = createdTheatre.theatre.id;
+
+        let newRoomId = null;
+        let screeningId = null;
+
+        try {
+            const createdRoom = await insertAdminRoom(
+                theatreId,
+                {
+                    name: "Room 1",
+                    capacity: 150,
+                },
+                databasePool,
+            );
+
+            newRoomId = createdRoom.room.id;
+
+            // Both rooms have the same city and name.
+            expect(newRoomId).not.toBe(roomIds["Oulu:Room 1"]);
+
+            // Create a screening in the second theatre.
+            const created = await insertAdminScreening(
+                {
+                    movieId: testMovieId,
+                    roomId: newRoomId,
+                    date: futureIsoDate(50),
+                    startTime: "18:00",
+                },
+                databasePool,
+            );
+
+            expect(created.error).toBeUndefined();
+
+            screeningId = created.screening.id;
+            createdScreeningIds.push(screeningId);
+
+            expect(created.screening).toMatchObject({
+                roomId: newRoomId,
+                theatreName: "Rio Cinema Oulu Central",
+                city: "Oulu",
+                roomName: "Room 1",
+                capacity: 150,
+            });
+
+            // Verify the actual database relationship.
+            const stored = await databasePool.query(
+                `SELECT room_id
+             FROM screenings
+             WHERE id = $1`,
+                [screeningId],
+            );
+
+            expect(stored.rows[0].room_id).toBe(newRoomId);
+
+            // Move the screening to Room 1 in the original theatre.
+            const originalRoomId = roomIds["Oulu:Room 1"];
+
+            const updated = await updateAdminScreeningById(
+                screeningId,
+                {
+                    movieId: testMovieId,
+                    roomId: originalRoomId,
+                    date: futureIsoDate(50),
+                    startTime: "18:00",
+                },
+                databasePool,
+            );
+
+            expect(updated.error).toBeUndefined();
+
+            expect(updated.screening).toMatchObject({
+                roomId: originalRoomId,
+                theatreName: "Rio Cinema Oulu",
+                city: "Oulu",
+                roomName: "Room 1",
+                capacity: 100,
+            });
+
+            const storedAfterUpdate = await databasePool.query(
+                `SELECT room_id
+             FROM screenings
+             WHERE id = $1`,
+                [screeningId],
+            );
+
+            expect(storedAfterUpdate.rows[0].room_id).toBe(originalRoomId);
+        } finally {
+            if (screeningId !== null) {
+                await deleteAdminScreeningById(
+                    screeningId,
+                    databasePool,
+                );
+
+                const index = createdScreeningIds.indexOf(screeningId);
+
+                if (index !== -1) {
+                    createdScreeningIds.splice(index, 1);
+                }
+            }
+
+            if (newRoomId !== null) {
+                await deleteAdminRoomById(
+                    newRoomId,
+                    databasePool,
+                );
+            }
+
+            await deleteAdminTheatreById(
+                theatreId,
+                databasePool,
+            );
+        }
+    });
+
     test("updateAdminScreeningById updates screening, enforces room capacity, and enforces sales protection", async () => {
         const screeningDate = futureIsoDate(33);
 
         const created = await insertAdminScreening(
             {
                 movieId: testMovieId,
-                city: "Oulu",
-                roomName: "Room 2",
+                roomId: roomIds["Oulu:Room 2"],
                 date: screeningDate,
                 startTime: "15:00",
             },
@@ -415,8 +545,7 @@ describe("Admin PostgreSQL integration tests", () => {
             screeningId,
             {
                 movieId: testMovieId,
-                city: "Oulu",
-                roomName: "Room 2",
+                roomId: roomIds["Oulu:Room 2"],
                 date: screeningDate,
                 startTime: "15:30",
             },
@@ -480,8 +609,7 @@ describe("Admin PostgreSQL integration tests", () => {
             screeningId,
             {
                 movieId: testMovieId,
-                city: "Oulu",
-                roomName: "Room 1",
+                roomId: roomIds["Oulu:Room 1"],
                 date: screeningDate,
                 startTime: "15:30",
             },
@@ -505,8 +633,7 @@ describe("Admin PostgreSQL integration tests", () => {
 
         const payload = {
             movieId: testMovieId,
-            city: "Oulu",
-            roomName: "Room 1",
+            roomId: roomIds["Oulu:Room 1"],
             date: screeningDate,
             startTime: "18:00",
         };
@@ -558,8 +685,7 @@ describe("Admin PostgreSQL integration tests", () => {
         const scheduled = await insertAdminScreening(
             {
                 movieId: testMovieId,
-                city: "Jyväskylä",
-                roomName: "Studio A",
+                roomId,
                 date: futureIsoDate(45),
                 startTime: "18:00",
             },

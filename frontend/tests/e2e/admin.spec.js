@@ -14,7 +14,7 @@ function formatFinnishDate(isoDate) {
     return `${day}.${month}.${year}`;
 }
 
-async function setupStatefulAdminApi(page, { authMode = "admin" } = {}) {
+async function setupStatefulAdminApi(page, { authMode = "admin", duplicateOuluRooms = false } = {}) {
     const todayIso = localIsoDate(0);
     const laterIso = localIsoDate(4);
 
@@ -86,6 +86,46 @@ async function setupStatefulAdminApi(page, { authMode = "admin" } = {}) {
             ],
         },
     ];
+
+    if (duplicateOuluRooms) {
+        const theatreId = nextTheatreId++;
+
+        theatres.push({
+            id: theatreId,
+            name: "Rio Cinema Oulu Central",
+            city: "Oulu",
+            address: "Testikatu 25",
+            timezone: "Europe/Helsinki",
+            rooms: [
+                {
+                    id: nextRoomId++,
+                    theatreId,
+                    name: "Room 1",
+                    capacity: 150,
+                },
+            ],
+        });
+    }
+
+    const resolveRoom = (roomId) => {
+        for (const theatre of theatres) {
+            const room = theatre.rooms.find(
+                (room) => room.id === Number(roomId),
+            );
+
+            if (room) {
+                return {
+                    roomId: room.id,
+                    theatreName: theatre.name,
+                    city: theatre.city,
+                    roomName: room.name,
+                    capacity: room.capacity,
+                };
+            }
+        }
+
+        return null;
+    };
 
     await page.route("**/api/admin/theatres**", async (route) => {
         const request = route.request();
@@ -251,6 +291,8 @@ async function setupStatefulAdminApi(page, { authMode = "admin" } = {}) {
             movieTitle: "Shang-Chi",
             city: "Oulu",
             roomName: "Room 1",
+            roomId: 1,
+            theatreName: "Rio Cinema Oulu",
             capacity: 100,
             date: todayIso,
             startTime: "18:00",
@@ -266,6 +308,8 @@ async function setupStatefulAdminApi(page, { authMode = "admin" } = {}) {
             movieTitle: "Black Panther",
             city: "Tampere",
             roomName: "Room 2",
+            roomId: 4,
+            theatreName: "Rio Cinema Tampere",
             capacity: 200,
             date: todayIso,
             startTime: "19:30",
@@ -281,6 +325,8 @@ async function setupStatefulAdminApi(page, { authMode = "admin" } = {}) {
             movieTitle: "Inception",
             city: "Oulu",
             roomName: "Room 2",
+            roomId: 2,
+            theatreName: "Rio Cinema Oulu",
             capacity: 200,
             date: laterIso,
             startTime: "20:00",
@@ -392,15 +438,52 @@ async function setupStatefulAdminApi(page, { authMode = "admin" } = {}) {
 
         if (method === "POST") {
             const payload = request.postDataJSON() || {};
-            const movie = movies.find((m) => m.id === Number(payload.movieId)) || movies[0];
-            const isFirst = !screenings.some((s) => s.movieId === movie.id);
+
+            const movie = movies.find(
+                (movie) => movie.id === Number(payload.movieId),
+            );
+
+            const room = resolveRoom(payload.roomId);
+
+            if (!room) {
+                await route.fulfill({
+                    status: 404,
+                    contentType: "application/json",
+                    body: JSON.stringify({
+                        error: {
+                            code: "ROOM_NOT_FOUND",
+                            message: "Selected room was not found.",
+                        },
+                    }),
+                });
+
+                return;
+            }
+
+            if (!movie) {
+                await route.fulfill({
+                    status: 404,
+                    contentType: "application/json",
+                    body: JSON.stringify({
+                        error: {
+                            code: "MOVIE_NOT_FOUND",
+                            message: "Selected movie was not found.",
+                        },
+                    }),
+                });
+
+                return;
+            }
+
+            const isFirst = !screenings.some(
+                (screening) => screening.movieId === movie.id,
+            );
+
             const created = {
                 id: nextScreeningId++,
                 movieId: movie.id,
                 movieTitle: movie.title,
-                city: payload.city,
-                roomName: payload.roomName,
-                capacity: payload.roomName === "Room 2" ? 200 : 100,
+                ...room,
                 date: payload.date,
                 startTime: payload.startTime,
                 showtime: payload.startTime,
@@ -409,6 +492,7 @@ async function setupStatefulAdminApi(page, { authMode = "admin" } = {}) {
                 seatsSold: 0,
                 revenue: 0,
             };
+
             screenings.push(created);
 
             await route.fulfill({
@@ -416,29 +500,83 @@ async function setupStatefulAdminApi(page, { authMode = "admin" } = {}) {
                 contentType: "application/json",
                 body: JSON.stringify(created),
             });
+
             return;
         }
 
         if (method === "PUT" && idMatch) {
             const targetId = Number(idMatch[1]);
             const payload = request.postDataJSON() || {};
-            const index = screenings.findIndex((s) => s.id === targetId);
-            const movie = movies.find((m) => m.id === Number(payload.movieId)) || screenings[index];
-            const resolvedMovieId = movie.id || screenings[index].movieId;
+
+            const index = screenings.findIndex(
+                (screening) => screening.id === targetId,
+            );
+
+            if (index === -1) {
+                await route.fulfill({
+                    status: 404,
+                    contentType: "application/json",
+                    body: JSON.stringify({
+                        error: {
+                            code: "SCREENING_NOT_FOUND",
+                            message: "Screening was not found.",
+                        },
+                    }),
+                });
+
+                return;
+            }
+
+            const room = resolveRoom(payload.roomId);
+
+            if (!room) {
+                await route.fulfill({
+                    status: 404,
+                    contentType: "application/json",
+                    body: JSON.stringify({
+                        error: {
+                            code: "ROOM_NOT_FOUND",
+                            message: "Selected room was not found.",
+                        },
+                    }),
+                });
+
+                return;
+            }
+
+            const movie = movies.find(
+                (movie) => movie.id === Number(payload.movieId),
+            );
+
+            if (!movie) {
+                await route.fulfill({
+                    status: 404,
+                    contentType: "application/json",
+                    body: JSON.stringify({
+                        error: {
+                            code: "MOVIE_NOT_FOUND",
+                            message: "Selected movie was not found.",
+                        },
+                    }),
+                });
+
+                return;
+            }
+
             const isFirst = !screenings.some(
-                (s) => s.movieId === resolvedMovieId && s.id !== targetId,
+                (screening) =>
+                    screening.movieId === movie.id &&
+                    screening.id !== targetId,
             );
 
             screenings[index] = {
                 ...screenings[index],
-                movieId: resolvedMovieId,
-                movieTitle: movie.title || screenings[index].movieTitle,
-                city: payload.city ?? screenings[index].city,
-                roomName: payload.roomName ?? screenings[index].roomName,
-                capacity: (payload.roomName ?? screenings[index].roomName) === "Room 2" ? 200 : 100,
-                date: payload.date ?? screenings[index].date,
-                startTime: payload.startTime ?? screenings[index].startTime,
-                showtime: payload.startTime ?? screenings[index].showtime,
+                movieId: movie.id,
+                movieTitle: movie.title,
+                ...room,
+                date: payload.date,
+                startTime: payload.startTime,
+                showtime: payload.startTime,
                 ticketPrice: isFirst ? 14.95 : 13.0,
                 isFirstScreening: isFirst,
             };
@@ -448,6 +586,7 @@ async function setupStatefulAdminApi(page, { authMode = "admin" } = {}) {
                 contentType: "application/json",
                 body: JSON.stringify(screenings[index]),
             });
+
             return;
         }
 
@@ -655,6 +794,71 @@ test.describe("Admin Dashboard", () => {
         await expect(createdRow).toContainText("Room 1 (100 seats)");
         await expect(createdRow).toContainText(`${formatFinnishDate(futureDate)} · 19:15`);
         await expect(createdRow).toContainText("+15% premiere");
+    });
+
+    test("selects the correct theatre when two rooms share the same name", async ({
+        page,
+    }) => {
+        await setupStatefulAdminApi(page, {
+            duplicateOuluRooms: true,
+        });
+
+        await page.goto("/admin");
+
+        const roomGroup = page.getByRole("group", {
+            name: "Screening Room",
+        });
+
+        const targetRoom = roomGroup.getByRole("button", {
+            name: /Rio Cinema Oulu Central/,
+        });
+
+        await expect(targetRoom).toBeVisible();
+
+        // Select Room 1 belonging to the second Oulu theatre.
+        await targetRoom.click();
+
+        await page
+            .locator("#movies-screenings")
+            .getByLabel("Date")
+            .fill(localIsoDate(7));
+
+        // Capture the actual request sent by the frontend.
+        const requestPromise = page.waitForRequest(
+            (request) =>
+                request.method() === "POST" &&
+                new URL(request.url()).pathname === "/api/admin/screenings",
+        );
+
+        await page.getByRole("button", {
+            name: "Schedule Screening",
+        }).click();
+
+        const request = await requestPromise;
+        const payload = request.postDataJSON();
+
+        // The second theatre's Room 1 must be selected.
+        expect(payload.roomId).toBe(5);
+
+        // Names and locations must not be used as identifiers.
+        expect(payload).not.toHaveProperty("city");
+        expect(payload).not.toHaveProperty("roomName");
+
+        // Verify the created screening displays the correct theatre.
+        const scheduledTable = page.locator(
+            "#movies-screenings .admin-table",
+        );
+
+        const createdRow = scheduledTable
+            .locator("tbody tr")
+            .filter({
+                hasText: "Rio Cinema Oulu Central",
+            });
+
+        await expect(createdRow).toHaveCount(1);
+
+        await expect(createdRow).toContainText("Room 1");
+        await expect(createdRow).toContainText("150 seats");
     });
 
     test("Edits an existing scheduled screening and supports cancelling edits", async ({

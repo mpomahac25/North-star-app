@@ -111,14 +111,14 @@ function validateScreeningPayload(body) {
         );
     }
 
-    const city = typeof body?.city === "string" ? body.city.trim() : "";
-    if (!city || city.length > 100) {
-        throw new AdminServiceError("Location is required.", 400, "INVALID_LOCATION");
-    }
+    const roomId = Number(body?.roomId);
 
-    const roomName = typeof body?.roomName === "string" ? body.roomName.trim() : "";
-    if (!roomName || roomName.length > 50) {
-        throw new AdminServiceError("Screening room is required.", 400, "INVALID_ROOM");
+    if (!Number.isSafeInteger(roomId) || roomId < 1) {
+        throw new AdminServiceError(
+            "A valid screening room ID is required.",
+            400,
+            "INVALID_ROOM_ID",
+        );
     }
 
     const date = typeof body?.date === "string" ? body.date.trim() : "";
@@ -147,8 +147,7 @@ function validateScreeningPayload(body) {
 
     return {
         movieId,
-        city,
-        roomName,
+        roomId,
         date,
         startTime,
     };
