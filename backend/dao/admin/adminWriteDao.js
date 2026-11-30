@@ -453,33 +453,58 @@ export async function insertAdminScreening(data, database = pool) {
         const screeningId = insertRes.rows[0].id;
 
         const ownerRes = await client.query(
-            `SELECT id FROM users WHERE username = 'owner' LIMIT 1`,
+            `SELECT id
+             FROM users
+             WHERE username = 'owner'
+               AND LOWER(email) = 'riotheaters@gmail.com'
+               AND is_admin = TRUE
+               AND email_verified = TRUE
+             LIMIT 1`,
         );
+
         const orderStatusRes = await client.query(
-            `SELECT id FROM order_statuses WHERE name = 'confirmed' LIMIT 1`,
+            `SELECT id
+             FROM order_statuses
+             WHERE name = 'confirmed'
+             LIMIT 1`,
         );
+
         const resStatusRes = await client.query(
-            `SELECT id FROM reservation_statuses WHERE name = 'reserved' LIMIT 1`,
+            `SELECT id
+             FROM reservation_statuses
+             WHERE name = 'reserved'
+             LIMIT 1`,
         );
 
+        // A screening must never be created without the owner's reserved seat.
         if (
-            ownerRes.rows.length > 0 &&
-            orderStatusRes.rows.length > 0 &&
-            resStatusRes.rows.length > 0
+            ownerRes.rows.length === 0 ||
+            orderStatusRes.rows.length === 0 ||
+            resStatusRes.rows.length === 0
         ) {
-            const orderRes = await client.query(
-                `INSERT INTO orders (user_id, status_id)
-                 VALUES ($1, $2)
-                 RETURNING id`,
-                [ownerRes.rows[0].id, orderStatusRes.rows[0].id],
-            );
-
-            await client.query(
-                `INSERT INTO reservations (order_id, screening_id, seat_row, seat_number, status_id, price)
-                 VALUES ($1, $2, 1, 1, $3, 0.00)`,
-                [orderRes.rows[0].id, screeningId, resStatusRes.rows[0].id],
-            );
+            await client.query("ROLLBACK");
+            return { error: "OWNER_SEAT_UNAVAILABLE" };
         }
+
+        const orderRes = await client.query(
+            `INSERT INTO orders (user_id, status_id)
+             VALUES ($1, $2)
+             RETURNING id`,
+            [ownerRes.rows[0].id, orderStatusRes.rows[0].id],
+        );
+
+        await client.query(
+            `INSERT INTO reservations (
+                order_id,
+                screening_id,
+                seat_row,
+                seat_number,
+                status_id,
+                price
+            )
+            VALUES ($1, $2, 1, 1, $3, 0.00)`,
+            [orderRes.rows[0].id, screeningId, resStatusRes.rows[0].id],
+        );
 
         const created = await findScreeningById(client, screeningId);
         await client.query("COMMIT");

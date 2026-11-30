@@ -206,6 +206,12 @@ function mapDaoError(errorCode) {
                 409,
                 "ROOM_CAPACITY_EXCEEDED",
             );
+        case "OWNER_SEAT_UNAVAILABLE":
+            throw new AdminServiceError(
+                "Cannot create screening because the owner's reserved seat could not be initialized.",
+                503,
+                "OWNER_SEAT_UNAVAILABLE",
+            );
         default:
             throw new AdminServiceError("Could not process admin request.", 500, "ADMIN_ERROR");
     }

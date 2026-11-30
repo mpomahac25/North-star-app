@@ -284,6 +284,7 @@ describe("adminService unit tests", () => {
         ["ROOM_NOT_FOUND", 404],
         ["SCREENING_OVERLAP", 409],
         ["ROOM_CAPACITY_EXCEEDED", 409],
+        ["OWNER_SEAT_UNAVAILABLE", 503],
         ["UNEXPECTED_DB_FLAG", 500],
     ])("createAdminScreening maps DAO error %s to HTTP %i", async (daoError, expectedStatus) => {
         mockWriteDao.insertAdminScreening.mockResolvedValue({ error: daoError });

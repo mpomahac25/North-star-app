@@ -95,8 +95,20 @@ describe("Admin PostgreSQL integration tests", () => {
                       WHERE existing.theatre_id = t.id AND existing.name = r.name
                   );
 
-                INSERT INTO users (username, email, password_hash)
-                VALUES ('owner', 'owner@riocinema.fi', 'SYSTEM_OWNER_RESERVED')
+                INSERT INTO users (
+                    username,
+                    email,
+                    password_hash,
+                    email_verified,
+                    is_admin
+                )
+                VALUES (
+                    'owner',
+                    'owner@riocinema.fi',
+                    NULL,
+                    TRUE,
+                    TRUE
+                )
                 ON CONFLICT DO NOTHING;
 
                 INSERT INTO order_statuses (name) VALUES ('confirmed')
@@ -163,6 +175,63 @@ describe("Admin PostgreSQL integration tests", () => {
             await adminPool.end();
         }
     });
+
+    test.each([
+        [
+            "owner account",
+            "UPDATE users SET username = 'owner_hidden' WHERE username = 'owner'",
+            "UPDATE users SET username = 'owner' WHERE username = 'owner_hidden'",
+        ],
+        [
+            "owner administrative privileges",
+            "UPDATE users SET is_admin = FALSE WHERE username = 'owner'",
+            "UPDATE users SET is_admin = TRUE WHERE username = 'owner'",
+        ],
+        [
+            "confirmed order status",
+            "UPDATE order_statuses SET name = 'confirmed_hidden' WHERE name = 'confirmed'",
+            "UPDATE order_statuses SET name = 'confirmed' WHERE name = 'confirmed_hidden'",
+        ],
+        [
+            "reserved reservation status",
+            "UPDATE reservation_statuses SET name = 'reserved_hidden' WHERE name = 'reserved'",
+            "UPDATE reservation_statuses SET name = 'reserved' WHERE name = 'reserved_hidden'",
+        ],
+    ])(
+        "does not create a screening when %s is unavailable",
+        async (scenario, disableSql, restoreSql) => {
+            const before = await databasePool.query(
+                "SELECT COUNT(*)::int AS count FROM screenings",
+            );
+
+            await databasePool.query(disableSql);
+
+            try {
+                const result = await insertAdminScreening(
+                    {
+                        movieId: testMovieId,
+                        city: "Oulu",
+                        roomName: "Room 1",
+                        date: futureIsoDate(60),
+                        startTime: "18:00",
+                    },
+                    databasePool,
+                );
+
+                expect(result).toEqual({
+                    error: "OWNER_SEAT_UNAVAILABLE",
+                });
+
+                const after = await databasePool.query(
+                    "SELECT COUNT(*)::int AS count FROM screenings",
+                );
+
+                expect(after.rows[0].count).toBe(before.rows[0].count);
+            } finally {
+                await databasePool.query(restoreSql);
+            }
+        },
+    );
 
     test("insertAdminScreening persists screening, reserves Seat #1 for owner, and excludes it from sales", async () => {
         const screeningDate = futureIsoDate(31);
