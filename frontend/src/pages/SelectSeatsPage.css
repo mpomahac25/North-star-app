@@ -459,7 +459,91 @@
     font-size: 0.84rem;
 }
 
-/* Desktop Layout */
+/* Desktop Header & Summary Elements (also shown at 768px+ global breakpoint) */
+.seats-desktop-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+}
+
+.seats-desktop-title {
+    font-size: 1.85rem;
+    font-weight: 700;
+}
+
+.seats-desktop-subtitle {
+    font-size: 0.92rem;
+    color: var(--text-muted);
+    margin-top: 4px;
+}
+
+.seats-back-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: transparent;
+    border: none;
+    color: var(--gold-warm);
+    font-family: var(--sans-font);
+    font-size: 0.9rem;
+    font-weight: 500;
+    white-space: nowrap;
+    flex-shrink: 0;
+    cursor: pointer;
+}
+
+.seats-summary-heading {
+    font-size: 1.15rem;
+    font-weight: 600;
+}
+
+.seats-movie-mini {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--bg-card-border);
+}
+
+.seats-mini-poster,
+.seats-mini-poster-fallback {
+    width: 58px;
+    height: 84px;
+    border-radius: 8px;
+    object-fit: cover;
+    background: var(--search-bg);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.seats-mini-title {
+    font-size: 1.05rem;
+    font-weight: 600;
+}
+
+.seats-mini-genres {
+    font-size: 0.8rem;
+    color: var(--text-muted);
+    margin-top: 2px;
+}
+
+.seats-mini-tag {
+    display: inline-block;
+    margin-top: 6px;
+    font-size: 0.76rem;
+    color: var(--gold-warm);
+}
+
+.seats-desktop-selectors {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+/* Desktop Two-Column Layout */
 @media (min-width: 900px) {
     .seats-page {
         padding: 28px 32px 64px 32px;
@@ -473,91 +557,10 @@
         display: block;
     }
 
-    .seats-desktop-header {
-        display: flex;
-        align-items: flex-start;
-        justify-content: space-between;
-        gap: 16px;
-    }
-
-    .seats-desktop-title {
-        font-size: 1.85rem;
-        font-weight: 700;
-    }
-
-    .seats-desktop-subtitle {
-        font-size: 0.92rem;
-        color: var(--text-muted);
-        margin-top: 4px;
-    }
-
-    .seats-back-link {
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        background: transparent;
-        border: none;
-        color: var(--gold-warm);
-        font-family: var(--sans-font);
-        font-size: 0.9rem;
-        font-weight: 500;
-        cursor: pointer;
-    }
-
     .seats-main-grid {
         display: grid;
         grid-template-columns: minmax(0, 1.55fr) minmax(320px, 1fr);
         align-items: start;
         gap: 24px;
-    }
-
-    .seats-summary-heading {
-        font-size: 1.15rem;
-        font-weight: 600;
-    }
-
-    .seats-movie-mini {
-        display: flex;
-        align-items: center;
-        gap: 14px;
-        padding-bottom: 12px;
-        border-bottom: 1px solid var(--bg-card-border);
-    }
-
-    .seats-mini-poster,
-    .seats-mini-poster-fallback {
-        width: 58px;
-        height: 84px;
-        border-radius: 8px;
-        object-fit: cover;
-        background: var(--search-bg);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        flex-shrink: 0;
-    }
-
-    .seats-mini-title {
-        font-size: 1.05rem;
-        font-weight: 600;
-    }
-
-    .seats-mini-genres {
-        font-size: 0.8rem;
-        color: var(--text-muted);
-        margin-top: 2px;
-    }
-
-    .seats-mini-tag {
-        display: inline-block;
-        margin-top: 6px;
-        font-size: 0.76rem;
-        color: var(--gold-warm);
-    }
-
-    .seats-desktop-selectors {
-        display: flex;
-        flex-direction: column;
-        gap: 12px;
     }
 }
