@@ -341,6 +341,47 @@ async function setupStatefulAdminApi(page, { authMode = "admin", duplicateOuluRo
     let nextMovieId = 4;
     let nextScreeningId = 104;
 
+    function recalculateMockPremierePrices() {
+        const screeningsByMovie = new Map();
+
+        // Group screenings by movie.
+        for (const screening of screenings) {
+            if (!screeningsByMovie.has(screening.movieId)) {
+                screeningsByMovie.set(screening.movieId, []);
+            }
+
+            screeningsByMovie.get(screening.movieId).push(screening);
+        }
+
+        // Determine the chronologically earliest screening for each movie.
+        for (const movieScreenings of screeningsByMovie.values()) {
+            movieScreenings.sort((a, b) => {
+                const startA = `${a.date}T${a.startTime}`;
+                const startB = `${b.date}T${b.startTime}`;
+
+                const timeComparison = startA.localeCompare(startB);
+
+                if (timeComparison !== 0) {
+                    return timeComparison;
+                }
+
+                // Match the backend's deterministic tie-breaker.
+                return a.id - b.id;
+            });
+
+            // Only the earliest screening receives premiere pricing.
+            movieScreenings.forEach((screening, index) => {
+                const isPremiere = index === 0;
+
+                screening.ticketPrice = isPremiere ? 14.95 : 13.0;
+                screening.isFirstScreening = isPremiere;
+            });
+        }
+    }
+
+    // Normalize initial fixture prices before any API requests.
+    recalculateMockPremierePrices();
+
     await page.route("**/api/movies**", async (route) => {
         await route.fulfill({
             status: 200,
@@ -495,6 +536,8 @@ async function setupStatefulAdminApi(page, { authMode = "admin", duplicateOuluRo
 
             screenings.push(created);
 
+            recalculateMockPremierePrices();
+
             await route.fulfill({
                 status: 201,
                 contentType: "application/json",
@@ -581,6 +624,8 @@ async function setupStatefulAdminApi(page, { authMode = "admin", duplicateOuluRo
                 isFirstScreening: isFirst,
             };
 
+            recalculateMockPremierePrices();
+
             await route.fulfill({
                 status: 200,
                 contentType: "application/json",
@@ -593,6 +638,8 @@ async function setupStatefulAdminApi(page, { authMode = "admin", duplicateOuluRo
         if (method === "DELETE" && idMatch) {
             const targetId = Number(idMatch[1]);
             screenings = screenings.filter((s) => s.id !== targetId);
+
+            recalculateMockPremierePrices();
 
             await route.fulfill({
                 status: 200,
@@ -760,12 +807,21 @@ test.describe("Admin Dashboard", () => {
         const scheduledTable = page.locator("#movies-screenings .admin-table");
         await expect(scheduledTable.locator("tbody tr")).toHaveCount(3);
 
-        await page.getByLabel("Movie · from Rio library").selectOption({ label: "Black Panther" });
-        await expect(page.getByText("Standard Screening Pricing")).toBeVisible();
+        await page
+            .getByLabel("Movie · from Rio library")
+            .selectOption({ label: "Black Panther" });
+
+        // The existing Black Panther screening is at 19:30.
+        // A proposed screening at 21:45 is therefore not the premiere.
+        await page.getByLabel("Start Time").fill("21:45");
+
+        await expect(
+            page.getByText("Standard Screening Pricing"),
+        ).toBeVisible();
 
         await page.getByLabel("Search OMDb by title or IMDb ID").fill("Dune");
         await page.getByRole("button", { name: "Import to Rio Database" }).click();
-        await expect(page.getByText("First Screening Ever (Automatic)")).toBeVisible();
+        await expect(page.getByText("Premiere Screening (Automatic)")).toBeVisible();
 
         await page
             .getByRole("group", { name: "Location" })
@@ -794,6 +850,159 @@ test.describe("Admin Dashboard", () => {
         await expect(createdRow).toContainText("Room 1 (100 seats)");
         await expect(createdRow).toContainText(`${formatFinnishDate(futureDate)} · 19:15`);
         await expect(createdRow).toContainText("+15% premiere");
+    });
+
+    test("Reassigns premiere pricing when screenings are created, edited, and deleted", async ({
+        page,
+    }) => {
+        await setupStatefulAdminApi(page);
+        await page.setViewportSize({ width: 1280, height: 800 });
+        await page.goto("/admin");
+
+        const screeningDate = localIsoDate(7);
+
+        const scheduledTable = page.locator(
+            "#movies-screenings .admin-table",
+        );
+
+        // --------------------------------------------------
+        // 1. Import a new movie.
+        // --------------------------------------------------
+
+        await page
+            .getByLabel("Search OMDb by title or IMDb ID")
+            .fill("Dune");
+
+        await page
+            .getByRole("button", { name: "Import to Rio Database" })
+            .click();
+
+        await expect(
+            page
+                .getByLabel("Movie · from Rio library")
+                .locator("option:checked"),
+        ).toHaveText("Dune: Part Two");
+
+        await page
+            .locator("#movies-screenings")
+            .getByLabel("Date")
+            .fill(screeningDate);
+
+        // --------------------------------------------------
+        // 2. Create the first screening at 21:00.
+        // --------------------------------------------------
+
+        await page
+            .getByRole("group", { name: "Location" })
+            .getByRole("button", { name: "Tampere" })
+            .click();
+
+        await page
+            .getByRole("group", { name: "Screening Room" })
+            .getByRole("button", { name: /Room 1/ })
+            .click();
+
+        await page.getByLabel("Start Time").fill("21:00");
+
+        await expect(
+            page.getByText("Premiere Screening (Automatic)"),
+        ).toBeVisible();
+
+        await page
+            .getByRole("button", { name: "Schedule Screening" })
+            .click();
+
+        const duneRows = scheduledTable
+            .locator("tbody tr")
+            .filter({ hasText: "Dune: Part Two" });
+
+        const tampereRow = duneRows.filter({
+            hasText: "Tampere",
+        });
+
+        await expect(duneRows).toHaveCount(1);
+        await expect(tampereRow).toContainText("+15% premiere");
+
+        // --------------------------------------------------
+        // 3. Create an earlier screening at 17:00.
+        // --------------------------------------------------
+
+        await page
+            .getByRole("group", { name: "Location" })
+            .getByRole("button", { name: "Oulu" })
+            .click();
+
+        await page
+            .getByRole("group", { name: "Screening Room" })
+            .getByRole("button", { name: /Room 2/ })
+            .click();
+
+        // First check that a later screening receives standard pricing.
+        await page.getByLabel("Start Time").fill("22:30");
+
+        await expect(
+            page.getByText("Standard Screening Pricing"),
+        ).toBeVisible();
+
+        // Moving the proposed time earlier should change the preview.
+        await page.getByLabel("Start Time").fill("17:00");
+
+        await expect(
+            page.getByText("Premiere Screening (Automatic)"),
+        ).toBeVisible();
+
+        await page
+            .getByRole("button", { name: "Schedule Screening" })
+            .click();
+
+        const ouluRow = duneRows.filter({
+            hasText: "Oulu",
+        });
+
+        await expect(duneRows).toHaveCount(2);
+
+        // The new 17:00 screening becomes the premiere.
+        await expect(ouluRow).toContainText("+15% premiere");
+
+        // The original 21:00 screening loses premiere pricing.
+        await expect(tampereRow).toContainText("Standard");
+
+        // --------------------------------------------------
+        // 4. Move the 17:00 screening to 23:00.
+        // --------------------------------------------------
+
+        await ouluRow
+            .getByRole("button", { name: "Edit" })
+            .click();
+
+        await page.getByLabel("Start Time").fill("23:00");
+
+        await expect(
+            page.getByText("Standard Screening Pricing"),
+        ).toBeVisible();
+
+        await page
+            .getByRole("button", { name: "Save Screening Changes" })
+            .click();
+
+        // The original 21:00 screening becomes the premiere again.
+        await expect(tampereRow).toContainText("+15% premiere");
+
+        // The moved 23:00 screening receives standard pricing.
+        await expect(ouluRow).toContainText("Standard");
+
+        // --------------------------------------------------
+        // 5. Delete the 21:00 premiere.
+        // --------------------------------------------------
+
+        await tampereRow
+            .getByRole("button", { name: "Delete" })
+            .click();
+
+        await expect(duneRows).toHaveCount(1);
+
+        // The remaining 23:00 screening becomes the premiere.
+        await expect(ouluRow).toContainText("+15% premiere");
     });
 
     test("selects the correct theatre when two rooms share the same name", async ({
@@ -976,6 +1185,63 @@ test.describe("Admin Dashboard", () => {
             page.getByText("Cannot delete a screening that already has sold tickets."),
         ).toBeVisible();
         await expect(scheduledTable.locator("tbody tr")).toHaveCount(3);
+    });
+
+    test("Shows a pricing conflict when customer reservations prevent premiere repricing", async ({
+        page,
+    }) => {
+        await setupStatefulAdminApi(page);
+
+        const errorMessage =
+            "Cannot change premiere pricing because an affected screening already has customer reservations.";
+
+        // Override only the screening creation endpoint.
+        await page.route("**/api/admin/screenings", async (route) => {
+            if (route.request().method() !== "POST") {
+                await route.fallback();
+                return;
+            }
+
+            await route.fulfill({
+                status: 409,
+                contentType: "application/json",
+                body: JSON.stringify({
+                    error: {
+                        code: "PREMIERE_PRICE_LOCKED",
+                        message: errorMessage,
+                    },
+                }),
+            });
+        });
+
+        await page.setViewportSize({
+            width: 1280,
+            height: 800,
+        });
+
+        await page.goto("/admin");
+
+        const scheduledTable = page.locator(
+            "#movies-screenings .admin-table",
+        );
+
+        await expect(
+            scheduledTable.locator("tbody tr"),
+        ).toHaveCount(3);
+
+        await page
+            .getByRole("button", { name: "Schedule Screening" })
+            .click();
+
+        // The backend error should be displayed to the administrator.
+        await expect(
+            page.getByRole("status"),
+        ).toContainText(errorMessage);
+
+        // No additional screening should have been created.
+        await expect(
+            scheduledTable.locator("tbody tr"),
+        ).toHaveCount(3);
     });
 
     test("Real backend rejects unauthenticated requests to /api/admin/* with 401", async ({

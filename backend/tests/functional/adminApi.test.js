@@ -232,6 +232,64 @@ describe("Admin API routes functional tests", () => {
         expect(okRes.body).toEqual({ deleted: true, id: 3 });
     });
 
+    test.each([
+        [
+            "POST",
+            "/api/admin/screenings",
+            "createAdminScreening",
+        ],
+        [
+            "PUT",
+            "/api/admin/screenings/7",
+            "updateAdminScreening",
+        ],
+        [
+            "DELETE",
+            "/api/admin/screenings/7",
+            "deleteAdminScreening",
+        ],
+    ])(
+        "%s %s returns 409 when premiere pricing is locked",
+        async (method, url, serviceMethod) => {
+            const errorMessage =
+                "Cannot change premiere pricing because an affected screening already has customer reservations.";
+
+            mockAdminService[serviceMethod].mockRejectedValueOnce(
+                new MockAdminServiceError(
+                    errorMessage,
+                    409,
+                    "PREMIERE_PRICE_LOCKED",
+                ),
+            );
+
+            let httpRequest = request(app)
+            [method.toLowerCase()](url)
+                .set("Cookie", ADMIN_COOKIE);
+
+            if (method !== "DELETE") {
+                httpRequest = httpRequest.send({
+                    movieId: 1,
+                    roomId: 1,
+                    date: "2026-12-15",
+                    startTime: "18:00",
+                });
+            }
+
+            const response = await httpRequest;
+
+            expect(response.status).toBe(409);
+
+            expect(response.body).toEqual({
+                error: {
+                    code: "PREMIERE_PRICE_LOCKED",
+                    message: errorMessage,
+                },
+            });
+
+            expect(mockAdminService[serviceMethod]).toHaveBeenCalledTimes(1);
+        },
+    );
+
     test("POST /api/admin/movies/import returns 200 on import and 400 on validation error", async () => {
         mockAdminService.importAdminMovie.mockResolvedValueOnce({ id: 22, title: "Inception" });
 
