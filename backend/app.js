@@ -16,9 +16,8 @@ import {
   getComingSoonMovies,
   getMovie,
   getUpcomingMovieScreenings,
-  getMovieByImdbId,
+  getStoredMovieByImdbId,
   getMovieList,
-  importMovieByTitle,
   MovieCatalogError,
 } from "./services/movieCatalogService.js";
 
@@ -179,35 +178,6 @@ app.get("/api/movies", async (req, res) => {
 
     let result = await getMovieList(options);
 
-    // TODO: Remove temporary OMDb search fallback when the Admin panel is implemented.
-    if (query && query.length >= 2 && page === 1 && result.total === 0) {
-      try {
-        const url = new URL("/api/movies/search", MOVIES_API_URL);
-        url.searchParams.set("q", query);
-        url.searchParams.set("type", "movie");
-
-        const response = await fetch(url, {
-          signal: AbortSignal.timeout(12000),
-        });
-
-        if (response.ok) {
-          const data = await response.json();
-
-          for (const movie of (data.Search ?? []).slice(0, 10)) {
-            try {
-              await getMovieByImdbId(movie.imdbID);
-            } catch (error) {
-              console.error("Could not import movie:", movie.imdbID, error);
-            }
-          }
-
-          result = await getMovieList(options);
-        }
-      } catch (error) {
-        console.error("Temporary OMDb search failed:", error);
-      }
-    }
-
     return res.json({ ...result, page, limit });
   } catch (error) {
     console.error("Could not list movies from PostgreSQL:", error);
@@ -220,110 +190,79 @@ app.get("/api/movies", async (req, res) => {
   }
 });
 
-// TODO: Restrict this endpoint to authenticated administrators. It will be used for Admin panel; potentially change later to "/api/admin/movies/search" just for differentiation
-// Public movie searches must use PostgreSQL through GET /api/movies.
-app.get("/api/movies/search", async (req, res) => {
-  try {
-    const queryString = new URLSearchParams(req.query).toString();
-    const targetUrl = new URL(
-      `/api/movies/search?${queryString}`,
-      MOVIES_API_URL,
-    );
-
-    const response = await fetch(targetUrl);
-    const data = await response.json();
-
-    return res.status(response.status).json(data);
-  } catch (error) {
-    console.error("Could not fetch search results from movies service:", error);
-    return res.status(500).json({
-      error: {
-        code: "MOVIES_SERVICE_ERROR",
-        message: "Could not fetch search results from the movies service.",
-      },
-    });
-  }
-});
-
 // TODO: When authentication is implemented, restrict OMDb fallback to administrators.
 // Public users must only retrieve movies already stored in PostgreSQL.
 app.get("/api/movies/:id", async (req, res) => {
-  const { id } = req.params;
-  const numericId = Number(id);
+    const { id } = req.params;
+    const numericId = Number(id);
 
-  if (/^\d+$/.test(id)) {
-    if (!Number.isSafeInteger(numericId) || numericId < 1) {
-      return res.status(400).json({
-        error: {
-          code: "INVALID_MOVIE_ID",
-          message: "Movie ID must be a positive integer.",
-        },
-      });
+    if (/^\d+$/.test(id)) {
+        if (!Number.isSafeInteger(numericId) || numericId < 1) {
+            return res.status(400).json({
+                error: {
+                    code: "INVALID_MOVIE_ID",
+                    message: "Movie ID must be a positive integer.",
+                },
+            });
+        }
+
+        try {
+            const movie = await getMovie(numericId);
+
+            if (!movie) {
+                return res.status(404).json({
+                    error: {
+                        code: "MOVIE_NOT_FOUND",
+                        message: "Movie was not found.",
+                    },
+                });
+            }
+
+            return res.json(movie);
+        } catch (error) {
+            console.error("Could not read movie from PostgreSQL:", error);
+
+            return res.status(500).json({
+                error: {
+                    code: "MOVIE_CATALOG_READ_FAILED",
+                    message: "Could not load movie from the database.",
+                },
+            });
+        }
+    }
+
+    if (!/^tt\d+$/.test(id)) {
+        return res.status(400).json({
+            error: {
+                code: "INVALID_MOVIE_ID",
+                message: "Movie ID must be a positive integer or a valid IMDb ID.",
+            },
+        });
     }
 
     try {
-      const movie = await getMovie(numericId);
+        const movie = await getStoredMovieByImdbId(id);
 
-      if (!movie) {
-        return res.status(404).json({
-          error: {
-            code: "MOVIE_NOT_FOUND",
-            message: "Movie was not found.",
-          },
-        });
-      }
+        if (!movie) {
+            return res.status(404).json({
+                error: {
+                    code: "MOVIE_NOT_FOUND",
+                    message: "Movie was not found.",
+                },
+            });
+        }
 
-      return res.json(movie);
+        return res.json(movie);
     } catch (error) {
-      console.error("Could not read movie from PostgreSQL:", error);
+        console.error("Could not read movie from PostgreSQL:", error);
 
-      return res.status(500).json({
-        error: {
-          code: "MOVIE_CATALOG_READ_FAILED",
-          message: "Could not load movie from the database.",
-        },
-      });
+        return res.status(500).json({
+            error: {
+                code: "MOVIE_CATALOG_READ_FAILED",
+                message: "Could not load movie from the database.",
+            },
+        });
     }
-  }
-
-  if (!/^tt\d+$/.test(id)) {
-    return res.status(400).json({
-      error: {
-        code: "INVALID_MOVIE_ID",
-        message: "Movie ID must be a positive integer or a valid IMDb ID.",
-      },
-    });
-  }
-
-  try {
-    const movie = await getMovieByImdbId(id);
-    return res.json(movie);
-  } catch (error) {
-    if (error instanceof MovieCatalogError) {
-      const code =
-        error.status === 404
-          ? "MOVIE_NOT_FOUND"
-          : error.status === 502
-            ? "MOVIES_SERVICE_UNAVAILABLE"
-            : "MOVIE_DETAILS_FAILED";
-
-      return res.status(error.status).json({
-        error: {
-          code,
-          message: error.message,
-        },
-      });
-    }
-
-    console.error("Could not load movie details:", error);
-
-    return res.status(500).json({
-      error: {
-        code: "MOVIE_CATALOG_READ_FAILED",
-        message: "Could not load movie details.",
-      },
-    });
-  }
 });
 
 app.get("/api/movies/:id/screenings", async (req, res) => {
@@ -366,48 +305,6 @@ app.get("/api/movies/:id/screenings", async (req, res) => {
   }
 });
 
-// TODO: Restrict movie imports from OMDb to authenticated administrators.
-// Imported movies must be persisted to PostgreSQL.
-app.post("/api/movies/import", async (req, res) => {
-  const title =
-    typeof req.body?.title === "string" ? req.body.title.trim() : "";
-  const year = req.body?.year === undefined ? undefined : String(req.body.year);
-
-  if (!title || title.length > 100) {
-    return res.status(400).json({
-      error: {
-        code: "INVALID_TITLE",
-        message: "Title must contain 1 to 100 characters.",
-      },
-    });
-  }
-  if (year !== undefined && !/^\d{4}$/.test(year)) {
-    return res.status(400).json({
-      error: {
-        code: "INVALID_RELEASE_YEAR",
-        message: "Year must be a four-digit year.",
-      },
-    });
-  }
-
-  try {
-    const movie = await importMovieByTitle(title, year);
-    return res.status(200).json(movie);
-  } catch (error) {
-    if (error instanceof MovieCatalogError) {
-      return res.status(error.status).json({
-        error: { code: "MOVIE_IMPORT_FAILED", message: error.message },
-      });
-    }
-    console.error("Could not import movie into PostgreSQL:", error);
-    return res.status(500).json({
-      error: {
-        code: "MOVIE_IMPORT_FAILED",
-        message: "Could not save movie to the database.",
-      },
-    });
-  }
-});
 
 // --- ADMIN DASHBOARD ROUTES ---
 

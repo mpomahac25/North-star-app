@@ -143,10 +143,16 @@ export async function getMovie(id) {
   return findMovieById(id);
 }
 
+// For public fetching via IMDB ID
+export async function getStoredMovieByImdbId(imdbId) {
+    return findMovieByImdbId(imdbId);
+}
+
 export async function getUpcomingMovieScreenings(movieId) {
     return listUpcomingScreeningsByMovieId(movieId);
 }
 
+// For admin panel fetching via IMDB ID
 export async function getMovieByImdbId(imdbId) {
     const cachedMovie = await findMovieByImdbId(imdbId);
 
