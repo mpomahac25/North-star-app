@@ -20,9 +20,6 @@ services:
     # Store database files in a persistent Docker volume
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      - ./db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
-      - ./db/migrations/V002__payment.sql:/docker-entrypoint-initdb.d/02-payment.sql:ro
-      - ./db/migrations/V003__movie_imdb_id.sql:/docker-entrypoint-initdb.d/03-movie-imdb-id.sql:ro
 
     # Expose PostgreSQL only to the local host
     ports:
@@ -40,8 +37,7 @@ services:
   # Flyway
   flyway:
     image: flyway/flyway:13.12.1
-    profiles:
-      - tools
+    command: migrate
 
     depends_on:
       postgres:
@@ -61,6 +57,9 @@ services:
       FLYWAY_CLEAN_DISABLED: "true"
       FLYWAY_OUT_OF_ORDER: "false"
       FLYWAY_VALIDATE_MIGRATION_NAMING: "true"
+      FLYWAY_GROUP: "true"
+      FLYWAY_EXECUTE_IN_TRANSACTION: "true"
+      FLYWAY_MIXED: "false"
 
   # Frontend configuration
   frontend:
@@ -80,6 +79,8 @@ services:
     depends_on:
       backend:
         condition: service_healthy
+      login:
+        condition: service_started
 
   # Main backend API
   backend:
@@ -95,11 +96,13 @@ services:
       <<: *db-environment
       BACKEND_PORT: ${BACKEND_PORT:-3001}
       MOVIES_API_URL: http://movies:${MOVIES_API_PORT:-3005}
+      LOGIN_SERVICE_URL: http://login:${LOGIN_PORT:-3003}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
 
-    # Wait until the database is healthy before starting
+    # Wait until migrations finish and the Movies service is healthy.
     depends_on:
-      postgres:
-        condition: service_healthy
+      flyway:
+        condition: service_completed_successfully
       movies:
         condition: service_healthy
 
@@ -117,10 +120,10 @@ services:
       <<: *db-environment
       BOOKING_PORT: ${BOOKING_PORT:-3002}
 
-    # Wait until the database is healthy before starting
+    # Wait until database migrations complete.
     depends_on:
-      postgres:
-        condition: service_healthy
+      flyway:
+        condition: service_completed_successfully
 
   # Login microservice
   login:
@@ -133,12 +136,20 @@ services:
       - "127.0.0.1:${LOGIN_PORT:-3003}:${LOGIN_PORT:-3003}"
 
     environment:
-      <<: *db-environment
       LOGIN_PORT: ${LOGIN_PORT:-3003}
+      BACKEND_URL: http://backend:${BACKEND_PORT:-3001}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-http://localhost:3000/api/auth/google/callback}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
+      GMAIL_REFRESH_TOKEN: ${GMAIL_REFRESH_TOKEN:-}
+      GMAIL_SENDER_EMAIL: ${GMAIL_SENDER_EMAIL:-}
+      GMAIL_SENDER_NAME: ${GMAIL_SENDER_NAME:-Rio Theaters}
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
 
-    # Wait until the database is healthy before starting
+    # Wait until the backend persistence API is healthy before starting
     depends_on:
-      postgres:
+      backend:
         condition: service_healthy
 
   # Payment microservice
@@ -155,10 +166,10 @@ services:
       <<: *db-environment
       PAYMENT_PORT: ${PAYMENT_PORT:-3004}
 
-    # Wait until the database is healthy before starting
+    # Wait until database migrations complete.
     depends_on:
-      postgres:
-        condition: service_healthy
+      flyway:
+        condition: service_completed_successfully
 
   # Movies microservice
   movies:
@@ -175,10 +186,10 @@ services:
       MOVIES_API_PORT: ${MOVIES_API_PORT:-3005}
       OMDB_API_KEY: ${OMDB_API_KEY:-}
 
-    # Wait until the database is healthy before starting
+    # Wait until database migrations complete.
     depends_on:
-      postgres:
-        condition: service_healthy
+      flyway:
+        condition: service_completed_successfully
 
 # Persistent database storage
 volumes:
