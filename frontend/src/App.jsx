@@ -1,9 +1,15 @@
 import { useEffect, useState } from "react";
-import { BrowserRouter as Router, Routes, Route, Navigate } from "react-router-dom";
+import {
+  BrowserRouter as Router,
+  Routes,
+  Route,
+  Navigate,
+} from "react-router-dom";
 import HomePage from "./pages/HomePage";
 import ExplorePage from "./pages/ExplorePage";
 import DetailsPage from "./pages/DetailsPage";
 import AdminPage from "./pages/AdminPage";
+import CartPage from "./pages/CartPage";
 import LoginPage from "./pages/LoginPage";
 import RegisterPage from "./pages/RegisterPage";
 import VerifyEmailPage from "./pages/VerifyEmailPage";
@@ -124,14 +130,7 @@ export default function App() {
             path="/seats/:id"
             element={<SelectSeatsPage />}
           />
-          <Route
-            path="/cart"
-            element={
-              <div style={{ padding: 20, textAlign: "center" }}>
-                Shopping Cart Page (In Progress)
-              </div>
-            }
-          />
+          <Route path="/cart" element={<CartPage />} />
           <Route
             path="/profile"
             element={
