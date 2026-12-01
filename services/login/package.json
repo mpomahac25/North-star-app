@@ -22,8 +22,9 @@
   "packageManager": "pnpm@12.16.1",
   "type": "module",
   "dependencies": {
+    "@googleapis/gmail": "^22.1.0",
     "express": "^5.3.0",
-    "googleapis": "^190.0.0",
+    "google-auth-library": "^11.3.4",
     "openid-client": "6.9.0"
   },
   "devDependencies": {

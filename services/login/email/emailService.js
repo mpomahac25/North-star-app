@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { google } from "googleapis";
+import { OAuth2Client } from "google-auth-library";
+import { gmail_v1 } from "@googleapis/gmail";
 
 const REQUIRED_ENV_KEYS = [
   "GOOGLE_CLIENT_ID",
   "GOOGLE_CLIENT_SECRET",
   "GMAIL_REFRESH_TOKEN",
   "GMAIL_SENDER_EMAIL",
-  "APP_BASE_URL",
+  "FRONTEND_URL",
 ];
 
 export class EmailConfigurationError extends Error {
@@ -42,12 +43,12 @@ export function assertEmailConfigured() {
 
   let baseUrl;
   try {
-    baseUrl = new URL(process.env.APP_BASE_URL);
+      baseUrl = new URL(process.env.FRONTEND_URL);
   } catch {
-    throw new EmailConfigurationError("APP_BASE_URL must be a valid URL.");
+      throw new EmailConfigurationError("FRONTEND_URL must be a valid URL.");
   }
   if (!["http:", "https:"].includes(baseUrl.protocol)) {
-    throw new EmailConfigurationError("APP_BASE_URL must use HTTP or HTTPS.");
+      throw new EmailConfigurationError("FRONTEND_URL must use HTTP or HTTPS.");
   }
 
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(process.env.GMAIL_SENDER_EMAIL)) {
@@ -56,17 +57,22 @@ export function assertEmailConfigured() {
 }
 
 function createGmailClient() {
-  assertEmailConfigured();
-  const oauth2Client = new google.auth.OAuth2(
-    process.env.GOOGLE_CLIENT_ID,
-    process.env.GOOGLE_CLIENT_SECRET,
-    process.env.GMAIL_REDIRECT_URI ||
-      "https://developers.google.com/oauthplayground",
-  );
-  oauth2Client.setCredentials({
-    refresh_token: process.env.GMAIL_REFRESH_TOKEN,
-  });
-  return google.gmail({ version: "v1", auth: oauth2Client });
+    assertEmailConfigured();
+
+    const oauth2Client = new OAuth2Client(
+        process.env.GOOGLE_CLIENT_ID,
+        process.env.GOOGLE_CLIENT_SECRET,
+        process.env.GMAIL_REDIRECT_URI ||
+        "https://developers.google.com/oauthplayground",
+    );
+
+    oauth2Client.setCredentials({
+        refresh_token: process.env.GMAIL_REFRESH_TOKEN,
+    });
+
+    return new gmail_v1.Gmail({
+        auth: oauth2Client,
+    });
 }
 
 function encodeBase64Url(value) {

@@ -52,6 +52,7 @@ function futureIsoDate(daysAhead = 30) {
 
 describe("Admin PostgreSQL integration tests", () => {
     let testMovieId;
+    let roomIds = {};
     let schemaCreated = false;
     const createdScreeningIds = [];
     const createdOrderIds = [];
@@ -95,8 +96,20 @@ describe("Admin PostgreSQL integration tests", () => {
                       WHERE existing.theatre_id = t.id AND existing.name = r.name
                   );
 
-                INSERT INTO users (username, email, password_hash)
-                VALUES ('owner', 'owner@riocinema.fi', 'SYSTEM_OWNER_RESERVED')
+                INSERT INTO users (
+                    username,
+                    email,
+                    password_hash,
+                    email_verified,
+                    is_admin
+                )
+                VALUES (
+                    'owner',
+                    'owner@riocinema.fi',
+                    NULL,
+                    TRUE,
+                    TRUE
+                )
                 ON CONFLICT DO NOTHING;
 
                 INSERT INTO order_statuses (name) VALUES ('confirmed')
@@ -117,6 +130,19 @@ describe("Admin PostgreSQL integration tests", () => {
              RETURNING id`,
         );
         testMovieId = movieRes.rows[0].id;
+
+        const seededTheatres = await listAdminTheatres(databasePool);
+
+        for (const theatre of seededTheatres) {
+            for (const room of theatre.rooms) {
+                roomIds[`${theatre.city}:${room.name}`] = room.id;
+            }
+        }
+
+        expect(roomIds["Oulu:Room 1"]).toEqual(expect.any(Number));
+        expect(roomIds["Oulu:Room 2"]).toEqual(expect.any(Number));
+        expect(roomIds["Tampere:Room 1"]).toEqual(expect.any(Number));
+        expect(roomIds["Tampere:Room 2"]).toEqual(expect.any(Number));
     }, 30000);
 
     afterEach(async () => {
@@ -164,14 +190,100 @@ describe("Admin PostgreSQL integration tests", () => {
         }
     });
 
+    async function createPricingTestScreening(movieId, roomId, date, startTime) {
+        const result = await insertAdminScreening(
+            {
+                movieId,
+                roomId,
+                date,
+                startTime,
+            },
+            databasePool,
+        );
+
+        expect(result.error).toBeUndefined();
+        expect(result.screening).toBeDefined();
+
+        createdScreeningIds.push(result.screening.id);
+
+        return result.screening;
+    }
+
+    async function getScreeningPrice(screeningId) {
+        const screenings = await listAdminScreenings(databasePool);
+
+        const screening = screenings.find(
+            (item) => item.id === screeningId,
+        );
+
+        expect(screening).toBeDefined();
+
+        return screening.ticketPrice;
+    }
+
+    test.each([
+        [
+            "owner account",
+            "UPDATE users SET username = 'owner_hidden' WHERE username = 'owner'",
+            "UPDATE users SET username = 'owner' WHERE username = 'owner_hidden'",
+        ],
+        [
+            "owner administrative privileges",
+            "UPDATE users SET is_admin = FALSE WHERE username = 'owner'",
+            "UPDATE users SET is_admin = TRUE WHERE username = 'owner'",
+        ],
+        [
+            "confirmed order status",
+            "UPDATE order_statuses SET name = 'confirmed_hidden' WHERE name = 'confirmed'",
+            "UPDATE order_statuses SET name = 'confirmed' WHERE name = 'confirmed_hidden'",
+        ],
+        [
+            "reserved reservation status",
+            "UPDATE reservation_statuses SET name = 'reserved_hidden' WHERE name = 'reserved'",
+            "UPDATE reservation_statuses SET name = 'reserved' WHERE name = 'reserved_hidden'",
+        ],
+    ])(
+        "does not create a screening when %s is unavailable",
+        async (scenario, disableSql, restoreSql) => {
+            const before = await databasePool.query(
+                "SELECT COUNT(*)::int AS count FROM screenings",
+            );
+
+            await databasePool.query(disableSql);
+
+            try {
+                const result = await insertAdminScreening(
+                    {
+                        movieId: testMovieId,
+                        roomId: roomIds["Oulu:Room 1"],
+                        date: futureIsoDate(60),
+                        startTime: "18:00",
+                    },
+                    databasePool,
+                );
+
+                expect(result).toEqual({
+                    error: "OWNER_SEAT_UNAVAILABLE",
+                });
+
+                const after = await databasePool.query(
+                    "SELECT COUNT(*)::int AS count FROM screenings",
+                );
+
+                expect(after.rows[0].count).toBe(before.rows[0].count);
+            } finally {
+                await databasePool.query(restoreSql);
+            }
+        },
+    );
+
     test("insertAdminScreening persists screening, reserves Seat #1 for owner, and excludes it from sales", async () => {
         const screeningDate = futureIsoDate(31);
 
         const result = await insertAdminScreening(
             {
                 movieId: testMovieId,
-                city: "Oulu",
-                roomName: "Room 1",
+                roomId: roomIds["Oulu:Room 1"],
                 date: screeningDate,
                 startTime: "18:00",
             },
@@ -182,6 +294,8 @@ describe("Admin PostgreSQL integration tests", () => {
         expect(result.screening).toMatchObject({
             movieId: testMovieId,
             movieTitle: "[TEST] Rio Admin Integration Movie",
+            roomId: roomIds["Oulu:Room 1"],
+            theatreName: "Rio Cinema Oulu",
             city: "Oulu",
             roomName: "Room 1",
             capacity: 100,
@@ -213,49 +327,314 @@ describe("Admin PostgreSQL integration tests", () => {
         });
     });
 
-    test("insertAdminScreening applies +15% premiere automatically on first screening and standard price after", async () => {
-        const screeningDate = futureIsoDate(31);
+    test("premiere pricing follows chronological order after creating, editing, and deleting screenings", async () => {
+        const screeningDate = futureIsoDate(40);
 
-        const result = await insertAdminScreening(
+        // Create a screening at 20:00.
+        // Since it is currently the only screening, it is the premiere.
+        const firstCreated = await createPricingTestScreening(
+            testMovieId,
+            roomIds["Oulu:Room 1"],
+            screeningDate,
+            "20:00",
+        );
+
+        expect(firstCreated.ticketPrice).toBe(14.95);
+        expect(await getScreeningPrice(firstCreated.id)).toBe(14.95);
+
+        // Create a later screening at 22:00.
+        // It should receive the standard price.
+        const secondCreated = await createPricingTestScreening(
+            testMovieId,
+            roomIds["Tampere:Room 2"],
+            screeningDate,
+            "22:00",
+        );
+
+        expect(secondCreated.ticketPrice).toBe(13.0);
+
+        // Now create an EARLIER screening at 18:00.
+        // The premiere surcharge should move to this screening.
+        const earliest = await createPricingTestScreening(
+            testMovieId,
+            roomIds["Oulu:Room 2"],
+            screeningDate,
+            "18:00",
+        );
+
+        expect(earliest.ticketPrice).toBe(14.95);
+
+        // The previously created premiere must be repriced.
+        expect(await getScreeningPrice(firstCreated.id)).toBe(13.0);
+        expect(await getScreeningPrice(secondCreated.id)).toBe(13.0);
+
+        // Move the 18:00 premiere to 23:00.
+        // The 20:00 screening should become the premiere again.
+        const updated = await updateAdminScreeningById(
+            earliest.id,
             {
                 movieId: testMovieId,
-                city: "Oulu",
-                roomName: "Room 1",
+                roomId: roomIds["Oulu:Room 2"],
                 date: screeningDate,
-                startTime: "18:00",
+                startTime: "23:00",
             },
             databasePool,
         );
 
-        expect(result.error).toBeUndefined();
-        expect(result.screening).toMatchObject({
-            movieId: testMovieId,
-            movieTitle: "[TEST] Rio Admin Integration Movie",
-            city: "Oulu",
-            roomName: "Room 1",
-            capacity: 100,
-            date: screeningDate,
-            startTime: "18:00",
-            ticketPrice: 14.95,
-            isFirstScreening: true,
-        });
-        createdScreeningIds.push(result.screening.id);
+        expect(updated.error).toBeUndefined();
+        expect(updated.screening.ticketPrice).toBe(13.0);
 
-        const second = await insertAdminScreening(
+        expect(await getScreeningPrice(firstCreated.id)).toBe(14.95);
+        expect(await getScreeningPrice(secondCreated.id)).toBe(13.0);
+        expect(await getScreeningPrice(earliest.id)).toBe(13.0);
+
+        // Delete the 20:00 premiere.
+        // The 22:00 screening should become the new premiere.
+        const deleted = await deleteAdminScreeningById(
+            firstCreated.id,
+            databasePool,
+        );
+
+        expect(deleted).toEqual({
+            deleted: true,
+            id: firstCreated.id,
+        });
+
+        expect(await getScreeningPrice(secondCreated.id)).toBe(14.95);
+        expect(await getScreeningPrice(earliest.id)).toBe(13.0);
+
+        // Remove the deleted screening from automatic cleanup tracking.
+        const index = createdScreeningIds.indexOf(firstCreated.id);
+
+        if (index !== -1) {
+            createdScreeningIds.splice(index, 1);
+        }
+    });
+
+    test("rejects premiere repricing when affected screenings have customer reservations", async () => {
+        const screeningDate = futureIsoDate(45);
+
+        const premiere = await createPricingTestScreening(
+            testMovieId,
+            roomIds["Oulu:Room 1"],
+            screeningDate,
+            "18:00",
+        );
+
+        const laterScreening = await createPricingTestScreening(
+            testMovieId,
+            roomIds["Tampere:Room 2"],
+            screeningDate,
+            "21:00",
+        );
+
+        expect(await getScreeningPrice(premiere.id)).toBe(14.95);
+        expect(await getScreeningPrice(laterScreening.id)).toBe(13.0);
+
+        // Create a test customer.
+        const suffix = randomUUID().replaceAll("-", "").slice(0, 12);
+
+        const customerRes = await databasePool.query(
+            `INSERT INTO users (username, email, password_hash)
+         VALUES ($1, $2, $3)
+         RETURNING id`,
+            [
+                `pricing_${suffix}`,
+                `pricing_${suffix}@example.test`,
+                "test-password-hash",
+            ],
+        );
+
+        const customerId = customerRes.rows[0].id;
+
+        // Create a confirmed order for the customer.
+        const orderRes = await databasePool.query(
+            `INSERT INTO orders (user_id, status_id)
+         SELECT $1, id
+         FROM order_statuses
+         WHERE name = 'confirmed'
+         RETURNING id`,
+            [customerId],
+        );
+
+        const orderId = orderRes.rows[0].id;
+        createdOrderIds.push(orderId);
+
+        // Reserve a customer seat in the premiere screening.
+        await databasePool.query(
+            `INSERT INTO reservations (
+            order_id,
+            screening_id,
+            seat_row,
+            seat_number,
+            status_id,
+            price
+         )
+         SELECT $1, $2, 2, 1, id, 14.95
+         FROM reservation_statuses
+         WHERE name = 'reserved'`,
+            [orderId, premiere.id],
+        );
+
+        // Attempt to create an earlier screening.
+        // This would reduce the existing premiere price.
+        const blockedCreation = await insertAdminScreening(
             {
                 movieId: testMovieId,
-                city: "Tampere",
-                roomName: "Room 2",
+                roomId: roomIds["Oulu:Room 2"],
                 date: screeningDate,
-                startTime: "19:00",
+                startTime: "16:00",
             },
             databasePool,
         );
-        expect(second.screening).toMatchObject({
-            ticketPrice: 13.0,
-            isFirstScreening: false,
+
+        expect(blockedCreation).toEqual({
+            error: "PREMIERE_PRICE_LOCKED",
         });
-        createdScreeningIds.push(second.screening.id);
+
+        // The transaction must have rolled back.
+        const screeningsAfterFailure = await listAdminScreenings(databasePool);
+
+        expect(
+            screeningsAfterFailure.filter(
+                (screening) => screening.movieId === testMovieId,
+            ),
+        ).toHaveLength(2);
+
+        expect(await getScreeningPrice(premiere.id)).toBe(14.95);
+        expect(await getScreeningPrice(laterScreening.id)).toBe(13.0);
+
+        // Attempt to move the premiere after the second screening.
+        const blockedUpdate = await updateAdminScreeningById(
+            premiere.id,
+            {
+                movieId: testMovieId,
+                roomId: roomIds["Oulu:Room 1"],
+                date: screeningDate,
+                startTime: "23:00",
+            },
+            databasePool,
+        );
+
+        expect(blockedUpdate).toEqual({
+            error: "PREMIERE_PRICE_LOCKED",
+        });
+
+        // The original screening must remain unchanged.
+        const screeningsAfterUpdate = await listAdminScreenings(databasePool);
+
+        const unchangedPremiere = screeningsAfterUpdate.find(
+            (screening) => screening.id === premiere.id,
+        );
+
+        expect(unchangedPremiere.startTime).toBe("18:00");
+        expect(unchangedPremiere.ticketPrice).toBe(14.95);
+
+        // Remove the first customer reservation.
+        await databasePool.query(
+            `DELETE FROM reservations WHERE order_id = $1`,
+            [orderId],
+        );
+
+        // Reserve a customer seat in the later, standard-price screening.
+        await databasePool.query(
+            `INSERT INTO reservations (
+            order_id,
+            screening_id,
+            seat_row,
+            seat_number,
+            status_id,
+            price
+         )
+         SELECT $1, $2, 2, 1, id, 13.00
+         FROM reservation_statuses
+         WHERE name = 'reserved'`,
+            [orderId, laterScreening.id],
+        );
+
+        // The original premiere has no customer reservations.
+        // However, deleting it would increase the price of a
+        // different screening that already has a customer reservation.
+        const blockedDeletion = await deleteAdminScreeningById(
+            premiere.id,
+            databasePool,
+        );
+
+        expect(blockedDeletion).toEqual({
+            error: "PREMIERE_PRICE_LOCKED",
+        });
+
+        // Verify that both screenings still exist with unchanged prices.
+        expect(await getScreeningPrice(premiere.id)).toBe(14.95);
+        expect(await getScreeningPrice(laterScreening.id)).toBe(13.0);
+    });
+
+    test("recalculates premiere pricing for both movies when a screening changes movies", async () => {
+        const screeningDate = futureIsoDate(50);
+
+        // Create a second movie for this test.
+        const secondMovieRes = await databasePool.query(
+            `INSERT INTO movies (imdb_id, title, duration_minutes)
+         VALUES ($1, $2, $3)
+         RETURNING id`,
+            [
+                `tt${randomUUID().replaceAll("-", "").slice(0, 12)}`,
+                "[TEST] Second Pricing Movie",
+                120,
+            ],
+        );
+
+        const secondMovieId = secondMovieRes.rows[0].id;
+
+        // Movie A: two screenings at 10:00 and 12:00.
+        const movieAFirst = await createPricingTestScreening(
+            testMovieId,
+            roomIds["Oulu:Room 1"],
+            screeningDate,
+            "10:00",
+        );
+
+        const movieASecond = await createPricingTestScreening(
+            testMovieId,
+            roomIds["Oulu:Room 2"],
+            screeningDate,
+            "12:00",
+        );
+
+        // Movie B: one screening at 11:00.
+        const movieBFirst = await createPricingTestScreening(
+            secondMovieId,
+            roomIds["Tampere:Room 1"],
+            screeningDate,
+            "11:00",
+        );
+
+        expect(await getScreeningPrice(movieAFirst.id)).toBe(14.95);
+        expect(await getScreeningPrice(movieASecond.id)).toBe(13.0);
+        expect(await getScreeningPrice(movieBFirst.id)).toBe(14.95);
+
+        // Move Movie A's premiere to Movie B at 09:00.
+        const updated = await updateAdminScreeningById(
+            movieAFirst.id,
+            {
+                movieId: secondMovieId,
+                roomId: roomIds["Oulu:Room 1"],
+                date: screeningDate,
+                startTime: "09:00",
+            },
+            databasePool,
+        );
+
+        expect(updated.error).toBeUndefined();
+
+        // Movie A's remaining screening becomes its premiere.
+        expect(await getScreeningPrice(movieASecond.id)).toBe(14.95);
+
+        // The moved screening becomes Movie B's premiere.
+        expect(await getScreeningPrice(movieAFirst.id)).toBe(14.95);
+
+        // Movie B's previous premiere becomes a standard screening.
+        expect(await getScreeningPrice(movieBFirst.id)).toBe(13.0);
     });
 
     test("insertAdminScreening enforces room occupancy and allows adjacent occupancy windows or other rooms", async () => {
@@ -264,8 +643,7 @@ describe("Admin PostgreSQL integration tests", () => {
         const first = await insertAdminScreening(
             {
                 movieId: testMovieId,
-                city: "Tampere",
-                roomName: "Room 1",
+                roomId: roomIds["Tampere:Room 1"],
                 date: screeningDate,
                 startTime: "16:00",
             },
@@ -276,8 +654,7 @@ describe("Admin PostgreSQL integration tests", () => {
         const overlap = await insertAdminScreening(
             {
                 movieId: testMovieId,
-                city: "Tampere",
-                roomName: "Room 1",
+                roomId: roomIds["Tampere:Room 1"],
                 date: screeningDate,
                 startTime: "17:30",
             },
@@ -288,8 +665,7 @@ describe("Admin PostgreSQL integration tests", () => {
         const insufficientTurnaround = await insertAdminScreening(
             {
                 movieId: testMovieId,
-                city: "Tampere",
-                roomName: "Room 1",
+                roomId: roomIds["Tampere:Room 1"],
                 date: screeningDate,
                 startTime: "18:44",
             },
@@ -302,8 +678,7 @@ describe("Admin PostgreSQL integration tests", () => {
         const nextAvailable = await insertAdminScreening(
             {
                 movieId: testMovieId,
-                city: "Tampere",
-                roomName: "Room 1",
+                roomId: roomIds["Tampere:Room 1"],
                 date: screeningDate,
                 startTime: "18:45",
             },
@@ -315,8 +690,7 @@ describe("Admin PostgreSQL integration tests", () => {
         const otherRoom = await insertAdminScreening(
             {
                 movieId: testMovieId,
-                city: "Tampere",
-                roomName: "Room 2",
+                roomId: roomIds["Tampere:Room 2"],
                 date: screeningDate,
                 startTime: "16:30",
             },
@@ -326,14 +700,137 @@ describe("Admin PostgreSQL integration tests", () => {
         createdScreeningIds.push(otherRoom.screening.id);
     });
 
+    test("uses the correct room when two theatres in the same city have identical room names", async () => {
+        const createdTheatre = await insertAdminTheatre(
+            {
+                name: "Rio Cinema Oulu Central",
+                city: "Oulu",
+                address: "Testikatu 25",
+            },
+            databasePool,
+        );
+
+        const theatreId = createdTheatre.theatre.id;
+
+        let newRoomId = null;
+        let screeningId = null;
+
+        try {
+            const createdRoom = await insertAdminRoom(
+                theatreId,
+                {
+                    name: "Room 1",
+                    capacity: 150,
+                },
+                databasePool,
+            );
+
+            newRoomId = createdRoom.room.id;
+
+            // Both rooms have the same city and name.
+            expect(newRoomId).not.toBe(roomIds["Oulu:Room 1"]);
+
+            // Create a screening in the second theatre.
+            const created = await insertAdminScreening(
+                {
+                    movieId: testMovieId,
+                    roomId: newRoomId,
+                    date: futureIsoDate(50),
+                    startTime: "18:00",
+                },
+                databasePool,
+            );
+
+            expect(created.error).toBeUndefined();
+
+            screeningId = created.screening.id;
+            createdScreeningIds.push(screeningId);
+
+            expect(created.screening).toMatchObject({
+                roomId: newRoomId,
+                theatreName: "Rio Cinema Oulu Central",
+                city: "Oulu",
+                roomName: "Room 1",
+                capacity: 150,
+            });
+
+            // Verify the actual database relationship.
+            const stored = await databasePool.query(
+                `SELECT room_id
+             FROM screenings
+             WHERE id = $1`,
+                [screeningId],
+            );
+
+            expect(stored.rows[0].room_id).toBe(newRoomId);
+
+            // Move the screening to Room 1 in the original theatre.
+            const originalRoomId = roomIds["Oulu:Room 1"];
+
+            const updated = await updateAdminScreeningById(
+                screeningId,
+                {
+                    movieId: testMovieId,
+                    roomId: originalRoomId,
+                    date: futureIsoDate(50),
+                    startTime: "18:00",
+                },
+                databasePool,
+            );
+
+            expect(updated.error).toBeUndefined();
+
+            expect(updated.screening).toMatchObject({
+                roomId: originalRoomId,
+                theatreName: "Rio Cinema Oulu",
+                city: "Oulu",
+                roomName: "Room 1",
+                capacity: 100,
+            });
+
+            const storedAfterUpdate = await databasePool.query(
+                `SELECT room_id
+             FROM screenings
+             WHERE id = $1`,
+                [screeningId],
+            );
+
+            expect(storedAfterUpdate.rows[0].room_id).toBe(originalRoomId);
+        } finally {
+            if (screeningId !== null) {
+                await deleteAdminScreeningById(
+                    screeningId,
+                    databasePool,
+                );
+
+                const index = createdScreeningIds.indexOf(screeningId);
+
+                if (index !== -1) {
+                    createdScreeningIds.splice(index, 1);
+                }
+            }
+
+            if (newRoomId !== null) {
+                await deleteAdminRoomById(
+                    newRoomId,
+                    databasePool,
+                );
+            }
+
+            await deleteAdminTheatreById(
+                theatreId,
+                databasePool,
+            );
+        }
+    });
+
     test("updateAdminScreeningById updates screening, enforces room capacity, and enforces sales protection", async () => {
         const screeningDate = futureIsoDate(33);
 
         const created = await insertAdminScreening(
             {
                 movieId: testMovieId,
-                city: "Oulu",
-                roomName: "Room 2",
+                roomId: roomIds["Oulu:Room 2"],
                 date: screeningDate,
                 startTime: "15:00",
             },
@@ -346,8 +843,7 @@ describe("Admin PostgreSQL integration tests", () => {
             screeningId,
             {
                 movieId: testMovieId,
-                city: "Oulu",
-                roomName: "Room 2",
+                roomId: roomIds["Oulu:Room 2"],
                 date: screeningDate,
                 startTime: "15:30",
             },
@@ -411,8 +907,7 @@ describe("Admin PostgreSQL integration tests", () => {
             screeningId,
             {
                 movieId: testMovieId,
-                city: "Oulu",
-                roomName: "Room 1",
+                roomId: roomIds["Oulu:Room 1"],
                 date: screeningDate,
                 startTime: "15:30",
             },
@@ -436,8 +931,7 @@ describe("Admin PostgreSQL integration tests", () => {
 
         const payload = {
             movieId: testMovieId,
-            city: "Oulu",
-            roomName: "Room 1",
+            roomId: roomIds["Oulu:Room 1"],
             date: screeningDate,
             startTime: "18:00",
         };
@@ -454,6 +948,62 @@ describe("Admin PostgreSQL integration tests", () => {
         expect(conflicts).toHaveLength(1);
 
         createdScreeningIds.push(...created.map((result) => result.screening.id));
+    });
+
+    test("concurrent screening creation assigns premiere pricing to exactly one screening", async () => {
+        const screeningDate = futureIsoDate(55);
+
+        const results = await Promise.all([
+            insertAdminScreening(
+                {
+                    movieId: testMovieId,
+                    roomId: roomIds["Oulu:Room 1"],
+                    date: screeningDate,
+                    startTime: "18:00",
+                },
+                databasePool,
+            ),
+
+            insertAdminScreening(
+                {
+                    movieId: testMovieId,
+                    roomId: roomIds["Tampere:Room 2"],
+                    date: screeningDate,
+                    startTime: "20:00",
+                },
+                databasePool,
+            ),
+        ]);
+
+        // Both screenings should be successfully created.
+        for (const result of results) {
+            expect(result.error).toBeUndefined();
+            createdScreeningIds.push(result.screening.id);
+        }
+
+        const screenings = await listAdminScreenings(databasePool);
+
+        const created = screenings.filter(
+            (screening) => results.some(
+                (result) => result.screening.id === screening.id,
+            ),
+        );
+
+        expect(created).toHaveLength(2);
+
+        const premiereScreenings = created.filter(
+            (screening) => screening.ticketPrice === 14.95,
+        );
+
+        expect(premiereScreenings).toHaveLength(1);
+        expect(premiereScreenings[0].startTime).toBe("18:00");
+
+        const standardScreenings = created.filter(
+            (screening) => screening.ticketPrice === 13.0,
+        );
+
+        expect(standardScreenings).toHaveLength(1);
+        expect(standardScreenings[0].startTime).toBe("20:00");
     });
 
     test("supports theatre and room CRUD from an empty database and protects active screenings", async () => {
@@ -489,8 +1039,7 @@ describe("Admin PostgreSQL integration tests", () => {
         const scheduled = await insertAdminScreening(
             {
                 movieId: testMovieId,
-                city: "Jyväskylä",
-                roomName: "Studio A",
+                roomId,
                 date: futureIsoDate(45),
                 startTime: "18:00",
             },

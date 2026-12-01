@@ -111,14 +111,14 @@ function validateScreeningPayload(body) {
         );
     }
 
-    const city = typeof body?.city === "string" ? body.city.trim() : "";
-    if (!city || city.length > 100) {
-        throw new AdminServiceError("Location is required.", 400, "INVALID_LOCATION");
-    }
+    const roomId = Number(body?.roomId);
 
-    const roomName = typeof body?.roomName === "string" ? body.roomName.trim() : "";
-    if (!roomName || roomName.length > 50) {
-        throw new AdminServiceError("Screening room is required.", 400, "INVALID_ROOM");
+    if (!Number.isSafeInteger(roomId) || roomId < 1) {
+        throw new AdminServiceError(
+            "A valid screening room ID is required.",
+            400,
+            "INVALID_ROOM_ID",
+        );
     }
 
     const date = typeof body?.date === "string" ? body.date.trim() : "";
@@ -147,8 +147,7 @@ function validateScreeningPayload(body) {
 
     return {
         movieId,
-        city,
-        roomName,
+        roomId,
         date,
         startTime,
     };
@@ -200,11 +199,23 @@ function mapDaoError(errorCode) {
                 409,
                 "SCREENING_HAS_SALES",
             );
+        case "PREMIERE_PRICE_LOCKED":
+            throw new AdminServiceError(
+                "Cannot change premiere pricing because an affected screening already has customer reservations.",
+                409,
+                "PREMIERE_PRICE_LOCKED",
+            );
         case "ROOM_CAPACITY_EXCEEDED":
             throw new AdminServiceError(
                 "Room capacity cannot be smaller than tickets already sold.",
                 409,
                 "ROOM_CAPACITY_EXCEEDED",
+            );
+        case "OWNER_SEAT_UNAVAILABLE":
+            throw new AdminServiceError(
+                "Cannot create screening because the owner's reserved seat could not be initialized.",
+                503,
+                "OWNER_SEAT_UNAVAILABLE",
             );
         default:
             throw new AdminServiceError("Could not process admin request.", 500, "ADMIN_ERROR");

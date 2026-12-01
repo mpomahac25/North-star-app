@@ -124,46 +124,56 @@ describe("adminService unit tests", () => {
         await expect(deleteAdminRoom(9)).resolves.toEqual({ deleted: true, id: 9 });
     });
 
-    test("createAdminScreening trims dynamic city/room and delegates premiere pricing to DAO", async () => {
+    test("createAdminScreening validates numeric IDs and delegates premiere pricing to DAO", async () => {
         const date = futureIsoDate(10);
+
         const created = {
             id: 12,
             movieId: 3,
+            roomId: 9,
+            theatreName: "Rio Helsinki",
             city: "Helsinki",
             roomName: "IMAX Hall",
             ticketPrice: 14.95,
             isFirstScreening: true,
         };
-        mockWriteDao.insertAdminScreening.mockResolvedValue({ screening: created });
+
+        mockWriteDao.insertAdminScreening.mockResolvedValue({
+            screening: created,
+        });
 
         const result = await createAdminScreening({
             movieId: "3",
-            city: "  Helsinki ",
-            roomName: " IMAX Hall ",
+            roomId: "9",
             date,
             startTime: "18:30",
         });
 
         expect(mockWriteDao.insertAdminScreening).toHaveBeenCalledWith({
             movieId: 3,
-            city: "Helsinki",
-            roomName: "IMAX Hall",
+            roomId: 9,
             date,
             startTime: "18:30",
         });
+
         expect(result).toEqual(created);
     });
 
     test("createAdminScreening ignores client-supplied premiere or price overrides", async () => {
         const date = futureIsoDate(15);
+
         mockWriteDao.insertAdminScreening.mockResolvedValue({
-            screening: { id: 15, ticketPrice: 13.0, isFirstScreening: false },
+            screening: {
+                id: 15,
+                roomId: 4,
+                ticketPrice: 13.0,
+                isFirstScreening: false,
+            },
         });
 
         await createAdminScreening({
             movieId: 7,
-            city: "Tampere",
-            roomName: "Room 2",
+            roomId: 4,
             date,
             startTime: "20:00",
             isFirstScreening: true,
@@ -172,102 +182,77 @@ describe("adminService unit tests", () => {
 
         expect(mockWriteDao.insertAdminScreening).toHaveBeenCalledWith({
             movieId: 7,
-            city: "Tampere",
-            roomName: "Room 2",
+            roomId: 4,
             date,
             startTime: "20:00",
         });
     });
 
+    const validScreeningPayload = () => ({
+        movieId: 1,
+        roomId: 1,
+        date: futureIsoDate(),
+        startTime: "18:00",
+    });
+
     test.each([
+        // Invalid movie IDs
         [
-            {
-                movieId: 0,
-                city: "Oulu",
-                roomName: "Room 1",
-                date: futureIsoDate(),
-                startTime: "18:00",
-            },
+            { ...validScreeningPayload(), movieId: 0 },
             "INVALID_MOVIE_ID",
         ],
         [
-            {
-                movieId: -4,
-                city: "Oulu",
-                roomName: "Room 1",
-                date: futureIsoDate(),
-                startTime: "18:00",
-            },
+            { ...validScreeningPayload(), movieId: -4 },
             "INVALID_MOVIE_ID",
         ],
         [
-            {
-                movieId: 1.5,
-                city: "Oulu",
-                roomName: "Room 1",
-                date: futureIsoDate(),
-                startTime: "18:00",
-            },
+            { ...validScreeningPayload(), movieId: 1.5 },
             "INVALID_MOVIE_ID",
         ],
+
+        // Invalid room IDs
         [
-            {
-                movieId: 1,
-                city: "   ",
-                roomName: "Room 1",
-                date: futureIsoDate(),
-                startTime: "18:00",
-            },
-            "INVALID_LOCATION",
+            { ...validScreeningPayload(), roomId: undefined },
+            "INVALID_ROOM_ID",
         ],
         [
-            {
-                movieId: 1,
-                city: "Oulu",
-                roomName: "   ",
-                date: futureIsoDate(),
-                startTime: "18:00",
-            },
-            "INVALID_ROOM",
+            { ...validScreeningPayload(), roomId: null },
+            "INVALID_ROOM_ID",
         ],
         [
-            {
-                movieId: 1,
-                city: "Oulu",
-                roomName: "Room 1",
-                date: "16-11-2026",
-                startTime: "18:00",
-            },
+            { ...validScreeningPayload(), roomId: 0 },
+            "INVALID_ROOM_ID",
+        ],
+        [
+            { ...validScreeningPayload(), roomId: -1 },
+            "INVALID_ROOM_ID",
+        ],
+        [
+            { ...validScreeningPayload(), roomId: 1.5 },
+            "INVALID_ROOM_ID",
+        ],
+        [
+            { ...validScreeningPayload(), roomId: "invalid" },
+            "INVALID_ROOM_ID",
+        ],
+
+        // Invalid dates
+        [
+            { ...validScreeningPayload(), date: "16-11-2026" },
             "INVALID_DATE",
         ],
         [
-            {
-                movieId: 1,
-                city: "Oulu",
-                roomName: "Room 1",
-                date: "2026-02-30",
-                startTime: "18:00",
-            },
+            { ...validScreeningPayload(), date: "2026-02-30" },
             "INVALID_DATE",
         ],
+
+        // Invalid start times
         [
-            {
-                movieId: 1,
-                city: "Oulu",
-                roomName: "Room 1",
-                date: futureIsoDate(),
-                startTime: "24:00",
-            },
+            { ...validScreeningPayload(), startTime: "24:00" },
             "INVALID_START_TIME",
         ],
         [
-            {
-                movieId: 1,
-                city: "Oulu",
-                roomName: "Room 1",
-                date: futureIsoDate(),
-                startTime: "18:60",
-            },
+            { ...validScreeningPayload(), startTime: "18:60" },
             "INVALID_START_TIME",
         ],
     ])("createAdminScreening rejects invalid payload with %s", async (payload, expectedCode) => {
@@ -276,6 +261,7 @@ describe("adminService unit tests", () => {
             status: 400,
             code: expectedCode,
         });
+
         expect(mockWriteDao.insertAdminScreening).not.toHaveBeenCalled();
     });
 
@@ -284,6 +270,8 @@ describe("adminService unit tests", () => {
         ["ROOM_NOT_FOUND", 404],
         ["SCREENING_OVERLAP", 409],
         ["ROOM_CAPACITY_EXCEEDED", 409],
+        ["PREMIERE_PRICE_LOCKED", 409],
+        ["OWNER_SEAT_UNAVAILABLE", 503],
         ["UNEXPECTED_DB_FLAG", 500],
     ])("createAdminScreening maps DAO error %s to HTTP %i", async (daoError, expectedStatus) => {
         mockWriteDao.insertAdminScreening.mockResolvedValue({ error: daoError });
@@ -291,8 +279,7 @@ describe("adminService unit tests", () => {
         await expect(
             createAdminScreening({
                 movieId: 1,
-                city: "Oulu",
-                roomName: "Room 1",
+                roomId: 1,
                 date: futureIsoDate(),
                 startTime: "19:00",
             }),
@@ -305,8 +292,7 @@ describe("adminService unit tests", () => {
     test("updateAdminScreening maps SCREENING_NOT_FOUND, ROOM_CAPACITY_EXCEEDED, and returns updated record on success", async () => {
         const payload = {
             movieId: 2,
-            city: "Tampere",
-            roomName: "Room 1",
+            roomId: 3,
             date: futureIsoDate(20),
             startTime: "17:15",
         };
@@ -332,6 +318,27 @@ describe("adminService unit tests", () => {
         await expect(updateAdminScreening(5, payload)).resolves.toEqual(updated);
     });
 
+    test("updateAdminScreening rejects changes that would reprice reserved screenings", async () => {
+        const payload = {
+            movieId: 1,
+            roomId: 1,
+            date: futureIsoDate(20),
+            startTime: "18:00",
+        };
+
+        mockWriteDao.updateAdminScreeningById.mockResolvedValue({
+            error: "PREMIERE_PRICE_LOCKED",
+        });
+
+        await expect(
+            updateAdminScreening(5, payload),
+        ).rejects.toMatchObject({
+            name: "AdminServiceError",
+            status: 409,
+            code: "PREMIERE_PRICE_LOCKED",
+        });
+    });
+
     test("deleteAdminScreening maps SCREENING_HAS_SALES to 409 and returns deleted object on success", async () => {
         mockWriteDao.deleteAdminScreeningById.mockResolvedValueOnce({
             error: "SCREENING_HAS_SALES",
@@ -343,6 +350,20 @@ describe("adminService unit tests", () => {
 
         mockWriteDao.deleteAdminScreeningById.mockResolvedValueOnce({ deleted: true, id: 8 });
         await expect(deleteAdminScreening(8)).resolves.toEqual({ deleted: true, id: 8 });
+    });
+
+    test("deleteAdminScreening rejects deletion that would reprice reserved screenings", async () => {
+        mockWriteDao.deleteAdminScreeningById.mockResolvedValue({
+            error: "PREMIERE_PRICE_LOCKED",
+        });
+
+        await expect(
+            deleteAdminScreening(5),
+        ).rejects.toMatchObject({
+            name: "AdminServiceError",
+            status: 409,
+            code: "PREMIERE_PRICE_LOCKED",
+        });
     });
 
     test("importAdminMovie validates IMDb ID, title, and release year", async () => {

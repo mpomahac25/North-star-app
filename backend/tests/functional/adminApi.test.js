@@ -110,7 +110,16 @@ describe("Admin API routes functional tests", () => {
     });
 
     test("GET /api/admin/screenings returns 200 with scheduled screenings", async () => {
-        const screenings = [{ id: 4, city: "Oulu", roomName: "Room 1", startTime: "18:00" }];
+        const screenings = [
+            {
+                id: 4,
+                roomId: 1,
+                theatreName: "Rio Cinema Oulu",
+                city: "Oulu",
+                roomName: "Room 1",
+                startTime: "18:00",
+            },
+        ];
         mockAdminService.getAdminScreenings.mockResolvedValueOnce(screenings);
 
         const res = await request(app).get("/api/admin/screenings").set("Cookie", ADMIN_COOKIE);
@@ -119,7 +128,15 @@ describe("Admin API routes functional tests", () => {
     });
 
     test("POST /api/admin/screenings returns 201 on creation and 409 on schedule overlap", async () => {
-        const created = { id: 10, movieId: 1, city: "Oulu", roomName: "Room 1", ticketPrice: 13 };
+        const created = {
+            id: 10,
+            movieId: 1,
+            roomId: 1,
+            theatreName: "Rio Cinema Oulu",
+            city: "Oulu",
+            roomName: "Room 1",
+            ticketPrice: 13,
+        };
         mockAdminService.createAdminScreening.mockResolvedValueOnce(created);
 
         const okRes = await request(app)
@@ -127,8 +144,7 @@ describe("Admin API routes functional tests", () => {
             .set("Cookie", ADMIN_COOKIE)
             .send({
                 movieId: 1,
-                city: "Oulu",
-                roomName: "Room 1",
+                roomId: 1,
                 date: "2026-12-01",
                 startTime: "18:00",
             });
@@ -165,13 +181,25 @@ describe("Admin API routes functional tests", () => {
         expect(badRes.body.error.code).toBe("INVALID_SCREENING_ID");
         expect(mockAdminService.updateAdminScreening).not.toHaveBeenCalled();
 
-        const updated = { id: 7, city: "Tampere", roomName: "Room 2", ticketPrice: 14.95 };
+        const updated = {
+            id: 7,
+            roomId: 4,
+            theatreName: "Rio Cinema Tampere",
+            city: "Tampere",
+            roomName: "Room 2",
+            ticketPrice: 14.95,
+        };
         mockAdminService.updateAdminScreening.mockResolvedValueOnce(updated);
 
         const okRes = await request(app)
             .put("/api/admin/screenings/7")
             .set("Cookie", ADMIN_COOKIE)
-            .send({ city: "Tampere" });
+            .send({
+                movieId: 2,
+                roomId: 4,
+                date: "2026-12-01",
+                startTime: "18:00",
+            });
         expect(okRes.status).toBe(200);
         expect(okRes.body).toEqual(updated);
     });
@@ -203,6 +231,64 @@ describe("Admin API routes functional tests", () => {
         expect(okRes.status).toBe(200);
         expect(okRes.body).toEqual({ deleted: true, id: 3 });
     });
+
+    test.each([
+        [
+            "POST",
+            "/api/admin/screenings",
+            "createAdminScreening",
+        ],
+        [
+            "PUT",
+            "/api/admin/screenings/7",
+            "updateAdminScreening",
+        ],
+        [
+            "DELETE",
+            "/api/admin/screenings/7",
+            "deleteAdminScreening",
+        ],
+    ])(
+        "%s %s returns 409 when premiere pricing is locked",
+        async (method, url, serviceMethod) => {
+            const errorMessage =
+                "Cannot change premiere pricing because an affected screening already has customer reservations.";
+
+            mockAdminService[serviceMethod].mockRejectedValueOnce(
+                new MockAdminServiceError(
+                    errorMessage,
+                    409,
+                    "PREMIERE_PRICE_LOCKED",
+                ),
+            );
+
+            let httpRequest = request(app)
+            [method.toLowerCase()](url)
+                .set("Cookie", ADMIN_COOKIE);
+
+            if (method !== "DELETE") {
+                httpRequest = httpRequest.send({
+                    movieId: 1,
+                    roomId: 1,
+                    date: "2026-12-15",
+                    startTime: "18:00",
+                });
+            }
+
+            const response = await httpRequest;
+
+            expect(response.status).toBe(409);
+
+            expect(response.body).toEqual({
+                error: {
+                    code: "PREMIERE_PRICE_LOCKED",
+                    message: errorMessage,
+                },
+            });
+
+            expect(mockAdminService[serviceMethod]).toHaveBeenCalledTimes(1);
+        },
+    );
 
     test("POST /api/admin/movies/import returns 200 on import and 400 on validation error", async () => {
         mockAdminService.importAdminMovie.mockResolvedValueOnce({ id: 22, title: "Inception" });

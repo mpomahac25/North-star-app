@@ -25,6 +25,7 @@ jest.unstable_mockModule("../../dao/movies/movieWriteDao.js", () => writeDaoMock
 const {
     getComingSoonMovies,
     getMovieByImdbId,
+    getStoredMovieByImdbId,
     importMovieByTitle,
     MovieCatalogError,
 } = await import("../../services/movieCatalogService.js");
@@ -289,6 +290,20 @@ describe("Movie catalog service", () => {
     expect(fetch).not.toHaveBeenCalled();
     expect(writeDaoMocks.upsertMovie).not.toHaveBeenCalled();
   });
+
+    test("public IMDb lookup only reads PostgreSQL", async () => {
+        readDaoMocks.findMovieByImdbId.mockResolvedValueOnce(null);
+
+        const result = await getStoredMovieByImdbId("tt9999999");
+
+        expect(result).toBeNull();
+
+        expect(readDaoMocks.findMovieByImdbId)
+            .toHaveBeenCalledWith("tt9999999");
+
+        expect(fetch).not.toHaveBeenCalled();
+        expect(writeDaoMocks.upsertMovie).not.toHaveBeenCalled();
+    });
 
   test("imports and persists a movie when it is missing from PostgreSQL", async () => {
     const omdbMovie = {
