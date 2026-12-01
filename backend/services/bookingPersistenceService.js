@@ -106,6 +106,43 @@ export async function createHeldBooking(booking, {
             throw new BookingPersistenceError(400, "TOO_MANY_SEATS", "The selected seat count exceeds room capacity.");
         }
 
+        for (const seat of booking.seats) {
+            if (seat.row === 0) {
+                continue;
+            }
+
+            const logicalRow =
+                seat.row > 13
+                    ? seat.row - 1
+                    : seat.row;
+
+            const ordinal =
+                seat.number > 13
+                    ? seat.number - 1
+                    : seat.number;
+
+            if (
+                seat.row === 13 ||
+                seat.number === 13 ||
+                ordinal > screening.capacity ||
+                Math.ceil(ordinal / 10) !== logicalRow
+            ) {
+                throw new BookingPersistenceError(
+                    400,
+                    "INVALID_SEATS",
+                    "The selected seat does not exist in this room."
+                );
+            }
+
+            if (seat.row === 1 && seat.number === 1) {
+                throw new BookingPersistenceError(
+                    409,
+                    "SEAT_RESERVED",
+                    "This seat is reserved by the cinema."
+                );
+            }
+        }
+
         await expireHolds(booking.screeningId, currentTime, client);
         const occupiedSeats = await listOccupiedSeats(booking.screeningId, client);
         const occupied = new Set(occupiedSeats.map(seat => `${seat.row}:${seat.number}`));

@@ -1,3 +1,10 @@
+import {
+    MAX_ROOM_CAPACITY,
+    WHEELCHAIR_CAPACITY,
+    getSeatKey,
+    isValidSeatPosition
+} from "./seatingLayout.js";
+
 export class BookingRuleError extends Error {
     constructor(status, code, message) {
         super(message);
@@ -16,7 +23,6 @@ export function validateBookingCreation({
     seats,
     capacity
 } = {}) {
-    const WHEELCHAIR_CAPACITY = 10;
 
     if (
         !Number.isSafeInteger(screeningId) ||
@@ -44,7 +50,8 @@ export function validateBookingCreation({
 
     if (
         !Number.isSafeInteger(capacity) ||
-        capacity < 1
+        capacity < 1 ||
+        capacity > MAX_ROOM_CAPACITY
     ) {
         fail(
             400,
@@ -69,8 +76,6 @@ export function validateBookingCreation({
 
     const selected = new Set();
 
-    const totalRows = Math.ceil(capacity / 10);
-
     for (const seat of seats) {
         if (
             !Number.isSafeInteger(seat?.row) ||
@@ -85,69 +90,37 @@ export function validateBookingCreation({
             );
         }
 
-        // Wheelchair spaces W1-W10.
-        if (seat.row === 0) {
-            if (seat.number > WHEELCHAIR_CAPACITY) {
-                fail(
-                    400,
-                    "INVALID_WHEELCHAIR_SPACE",
-                    "The wheelchair space does not exist."
-                );
-            }
-        } else {
-            // Existing validation for regular seating.
-            if (
-                seat.number > 10 ||
-                seat.row === 13
-            ) {
-                fail(
-                    400,
-                    "INVALID_SEATS",
-                    "The selected seats are invalid."
-                );
-            }
-
-            const rowIndex =
-                seat.row > 13
-                    ? seat.row - 1
-                    : seat.row;
-
-            if (rowIndex > totalRows) {
-                fail(
-                    400,
-                    "INVALID_SEATS",
-                    "The selected seats are invalid."
-                );
-            }
-
-            const remainingSeats =
-                capacity - (rowIndex - 1) * 10;
-
-            if (
-                seat.number >
-                Math.min(10, remainingSeats)
-            ) {
-                fail(
-                    400,
-                    "INVALID_SEATS",
-                    "The selected seats are invalid."
-                );
-            }
-
-            // Seat #1 belongs to the cinema owner.
-            if (
-                seat.row === 1 &&
-                seat.number === 1
-            ) {
-                fail(
-                    409,
-                    "SEAT_RESERVED",
-                    "This seat is reserved by the cinema."
-                );
-            }
+        // Preserve the existing wheelchair-specific error.
+        if (
+            seat.row === 0 &&
+            seat.number > WHEELCHAIR_CAPACITY
+        ) {
+            fail(
+                400,
+                "INVALID_WHEELCHAIR_SPACE",
+                "The wheelchair space does not exist."
+            );
         }
 
-        const key = `${seat.row}:${seat.number}`;
+        // Validate against the actual global numbering scheme.
+        if (!isValidSeatPosition(seat, capacity)) {
+            fail(
+                400,
+                "INVALID_SEATS",
+                "The selected seat does not exist in this room."
+            );
+        }
+
+        // Seat #1 belongs to the cinema owner.
+        if (seat.row === 1 && seat.number === 1) {
+            fail(
+                409,
+                "SEAT_RESERVED",
+                "This seat is reserved by the cinema."
+            );
+        }
+
+        const key = getSeatKey(seat.row, seat.number);
 
         if (selected.has(key)) {
             fail(

@@ -13,7 +13,10 @@ const BOOKING = {
     screeningId: 7,
     email: "guest@example.com",
     capacity: 100,
-    seats: [{ row: 3, number: 5 }, { row: 3, number: 6 }]
+    seats: [
+        { row: 3, number: 25 },
+        { row: 3, number: 26 }
+    ]
 };
 
 describe("Booking validation API", () => {
@@ -28,7 +31,7 @@ describe("Booking validation API", () => {
     test("rejects duplicate seats", async () => {
         const response = await request(createTestApp())
             .post("/internal/bookings/validate")
-            .send({ ...BOOKING, seats: [{ row: 3, number: 5 }, { row: 3, number: 5 }] })
+            .send({ ...BOOKING, seats: [{ row: 3, number: 25 }, { row: 3, number: 25 }] })
             .expect(400);
         expect(response.body.error.code).toBe("DUPLICATE_SEATS");
     });
@@ -57,7 +60,7 @@ describe("Booking validation API", () => {
                 seats: [
                     { row: 0, number: 1 },
                     { row: 0, number: 10 },
-                    { row: 3, number: 5 }
+                    { row: 3, number: 25 }
                 ]
             })
             .expect(200);
@@ -112,6 +115,64 @@ describe("Booking validation API", () => {
         expect(response.body.error.code).toBe(
             "DUPLICATE_SEATS"
         );
+    });
+
+    test("accepts globally numbered regular seats", async () => {
+        const response = await request(createTestApp())
+            .post("/internal/bookings/validate")
+            .send({
+                ...BOOKING,
+                seats: [
+                    { row: 2, number: 11 },
+                    { row: 2, number: 14 }
+                ]
+            })
+            .expect(200);
+
+        expect(response.body).toEqual({ valid: true });
+    });
+
+    test("rejects the old per-row numbering scheme", async () => {
+        const response = await request(createTestApp())
+            .post("/internal/bookings/validate")
+            .send({
+                ...BOOKING,
+                seats: [
+                    { row: 3, number: 5 }
+                ]
+            })
+            .expect(400);
+
+        expect(response.body.error.code).toBe("INVALID_SEATS");
+    });
+
+    test("rejects the skipped global Seat #13", async () => {
+        const response = await request(createTestApp())
+            .post("/internal/bookings/validate")
+            .send({
+                ...BOOKING,
+                seats: [
+                    { row: 2, number: 13 }
+                ]
+            })
+            .expect(400);
+
+        expect(response.body.error.code).toBe("INVALID_SEATS");
+    });
+
+    test("rejects Row 13 in a 200-seat room", async () => {
+        const response = await request(createTestApp())
+            .post("/internal/bookings/validate")
+            .send({
+                ...BOOKING,
+                capacity: 200,
+                seats: [
+                    { row: 13, number: 122 }
+                ]
+            })
+            .expect(400);
+
+        expect(response.body.error.code).toBe("INVALID_SEATS");
     });
 
     test("allows Checkout near the original hold deadline", async () => {

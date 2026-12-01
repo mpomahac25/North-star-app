@@ -15,7 +15,7 @@ const SCREENING = {
 const BOOKING = {
     screeningId: 7,
     email: "guest@example.com",
-    seats: [{ row: 3, number: 5 }, { row: 3, number: 6 }]
+    seats: [{ row: 3, number: 25 }, { row: 3, number: 26 }]
 };
 
 function createDependencies(overrides = {}) {
@@ -78,7 +78,7 @@ describe("Persistent booking creation", () => {
 
     test("rejects occupied seats", async () => {
         const dependencies = createDependencies({
-            listOccupiedSeats: jest.fn(async () => [{ row: 3, number: 5 }])
+            listOccupiedSeats: jest.fn(async () => [{ row: 3, number: 25 }])
         });
 
         await expect(createHeldBooking(BOOKING, dependencies)).rejects.toMatchObject({
@@ -93,7 +93,7 @@ describe("Persistent booking creation", () => {
 
         await expect(createHeldBooking({
             ...BOOKING,
-            seats: [{ row: 3, number: 5 }, { row: 3, number: 5 }]
+            seats: [{ row: 3, number: 25 }, { row: 3, number: 25 }]
         }, dependencies)).rejects.toMatchObject({
             status: 400,
             code: "DUPLICATE_SEAT"
@@ -109,7 +109,7 @@ describe("Persistent booking creation", () => {
             seats: [
                 { row: 0, number: 1 },
                 { row: 0, number: 2 },
-                { row: 3, number: 5 }
+                { row: 3, number: 25 }
             ]
         };
 
@@ -140,6 +140,26 @@ describe("Persistent booking creation", () => {
         });
 
         expect(dependencies.transaction).not.toHaveBeenCalled();
+    });
+
+    test("rejects invalid global seat coordinates before writing", async () => {
+        const dependencies = createDependencies();
+
+        await expect(
+            createHeldBooking({
+                ...BOOKING,
+                seats: [
+                    { row: 3, number: 5 }
+                ]
+            }, dependencies)
+        ).rejects.toMatchObject({
+            status: 400,
+            code: "INVALID_SEATS"
+        });
+
+        expect(
+            dependencies.createOrder
+        ).not.toHaveBeenCalled();
     });
 });
 

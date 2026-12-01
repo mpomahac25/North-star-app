@@ -56,7 +56,7 @@ async function seedScreening() {
     return screening.rows[0].id;
 }
 
-function createBooking(screeningId, email, seats = [{ row: 3, number: 5 }], now = Date.now()) {
+function createBooking(screeningId, email, seats = [{ row: 3, number: 25 }], now = Date.now()) {
     return createHeldBooking({ screeningId, email, seats }, {
         transaction,
         now: () => now
@@ -107,8 +107,8 @@ describe("Persistent booking lifecycle with PostgreSQL", () => {
     test("creates a guest order and all requested seats atomically", async () => {
         const screeningId = await seedScreening();
         const result = await createBooking(screeningId, `${randomUUID()}@example.test`, [
-            { row: 3, number: 5 },
-            { row: 3, number: 6 }
+            { row: 3, number: 25 },
+            { row: 3, number: 26 }
         ]);
 
         const order = await findBookingById(result.bookingId, databasePool);
@@ -122,7 +122,7 @@ describe("Persistent booking lifecycle with PostgreSQL", () => {
             currency: "eur"
         });
         expect(order.userId).toBeNull();
-        expect(seats.map(seat => [seat.row, seat.number])).toEqual([[3, 5], [3, 6]]);
+        expect(seats.map(seat => [seat.row, seat.number])).toEqual([[3, 25], [3, 26]]);
         expect(seats.every(seat => seat.releasedAt === null)).toBe(true);
     });
 
@@ -140,7 +140,7 @@ describe("Persistent booking lifecycle with PostgreSQL", () => {
             code: "SEAT_UNAVAILABLE"
         });
         expect(await listOccupiedSeatsForScreening(screeningId, databasePool))
-            .toEqual([{ row: 3, number: 5 }]);
+            .toEqual([{ row: 3, number: 25 }]);
     });
 
     test("wheelchair spaces are booked independently and cannot be double-booked", async () => {
@@ -189,7 +189,7 @@ describe("Persistent booking lifecycle with PostgreSQL", () => {
         await expect(createHeldBooking({
             screeningId,
             email,
-            seats: [{ row: 3, number: 5 }]
+            seats: [{ row: 3, number: 25 }]
         }, {
             transaction,
             createSeats: async (details, client) => {
@@ -213,7 +213,7 @@ describe("Persistent booking lifecycle with PostgreSQL", () => {
         const booking = await createBooking(
             screeningId,
             `${randomUUID()}@example.test`,
-            [{ row: 3, number: 5 }],
+            [{ row: 3, number: 25 }],
             selectionTime
         );
 
@@ -228,7 +228,7 @@ describe("Persistent booking lifecycle with PostgreSQL", () => {
         expect(order.status).toBe("pending_payment");
         expect(order.checkoutAttemptId).toBe(checkout.checkoutAttemptId);
         expect(await listOccupiedSeatsForScreening(screeningId, databasePool))
-            .toEqual([{ row: 3, number: 5 }]);
+            .toEqual([{ row: 3, number: 25 }]);
     });
 
     test("a confirmed expired payment releases seats for another customer", async () => {
@@ -237,7 +237,7 @@ describe("Persistent booking lifecycle with PostgreSQL", () => {
         const booking = await createBooking(
             screeningId,
             `${randomUUID()}@example.test`,
-            [{ row: 3, number: 5 }],
+            [{ row: 3, number: 25 }],
             selectionTime
         );
         const checkout = await prepareCheckout(booking.bookingId, selectionTime);
@@ -256,7 +256,7 @@ describe("Persistent booking lifecycle with PostgreSQL", () => {
         );
         expect(replacement.bookingId).not.toBe(booking.bookingId);
         expect(await listOccupiedSeatsForScreening(screeningId, databasePool))
-            .toEqual([{ row: 3, number: 5 }]);
+            .toEqual([{ row: 3, number: 25 }]);
     });
 
     test("abandoned checkout with no attempt expires and releases seats", async () => {
@@ -265,7 +265,7 @@ describe("Persistent booking lifecycle with PostgreSQL", () => {
         const booking = await createBooking(
             screeningId,
             `${randomUUID()}@example.test`,
-            [{ row: 3, number: 5 }],
+            [{ row: 3, number: 25 }],
             selectionTime
         );
         const checkout = await prepareCheckout(booking.bookingId, selectionTime);
