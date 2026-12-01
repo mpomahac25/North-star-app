@@ -7,6 +7,7 @@ import AdminPage from "./pages/AdminPage";
 import LoginPage from "./pages/LoginPage";
 import RegisterPage from "./pages/RegisterPage";
 import VerifyEmailPage from "./pages/VerifyEmailPage";
+import SelectSeatsPage from "./pages/SelectSeatsPage";
 import TopNav from "./components/layout/TopNav";
 import BottomNav from "./components/layout/BottomNav";
 
@@ -121,11 +122,7 @@ export default function App() {
           <Route path="/verify-email" element={<VerifyEmailPage />} />
           <Route
             path="/seats/:id"
-            element={
-              <div style={{ padding: 20, textAlign: "center" }}>
-                Select Seats Page (In Progress)
-              </div>
-            }
+            element={<SelectSeatsPage />}
           />
           <Route
             path="/cart"

@@ -2,7 +2,6 @@ export default {
     testEnvironment: "node",
     transform: {},
     testMatch: [
-<<<<<<< HEAD
         '<rootDir>/tests/unit/**/*.test.js',
         '<rootDir>/tests/functional/**/*.test.js',
         '<rootDir>/tests/integration/**/*.test.js',
@@ -19,11 +18,3 @@ export default {
         ]
     ]
 };
-=======
-        "<rootDir>/tests/unit/**/*.test.js",
-        "<rootDir>/tests/functional/**/*.test.js",
-        "<rootDir>/tests/integration/**/*.test.js",
-        "<rootDir>/tests/regression/**/*.test.js",
-    ],
-};
->>>>>>> origin/feature/homepage

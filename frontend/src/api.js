@@ -398,3 +398,115 @@ export async function deleteAdminScreening(id) {
         method: "DELETE",
     });
 }
+
+// --- Seat Selection & Booking API Helpers ---
+
+const MOCK_OCCUPIED_BY_CAPACITY = {
+    100: [
+        { row: 3, number: 25 },
+        { row: 3, number: 26 },
+        { row: 3, number: 27 },
+        { row: 5, number: 49 },
+        { row: 5, number: 50 },
+        { row: 7, number: 65 },
+        { row: 7, number: 66 },
+        { row: 7, number: 67 },
+    ],
+    200: [
+        { row: 3, number: 25 },
+        { row: 3, number: 26 },
+        { row: 3, number: 27 },
+        { row: 5, number: 49 },
+        { row: 5, number: 50 },
+        { row: 7, number: 65 },
+        { row: 7, number: 66 },
+        { row: 7, number: 67 },
+        { row: 11, number: 105 },
+        { row: 11, number: 106 },
+        { row: 11, number: 107 },
+        { row: 12, number: 114 },
+        { row: 12, number: 113 },
+        { row: 16, number: 145 },
+        { row: 16, number: 146 },
+        { row: 16, number: 147 },
+        { row: 20, number: 185 },
+        { row: 20, number: 186 },
+        { row: 20, number: 187 },
+        { row: 20, number: 189 },
+        { row: 20, number: 190 },
+    ],
+};
+
+export async function fetchMovieDetails(movieId) {
+    return apiRequest(`/api/movies/${encodeURIComponent(movieId)}`);
+}
+
+export async function fetchMovieScreenings(movieId) {
+    return apiRequest(`/api/movies/${encodeURIComponent(movieId)}/screenings`);
+}
+
+export async function fetchScreeningSeats(screeningId, fallbackCapacity = 100) {
+    const response = await fetch(`/api/screenings/${encodeURIComponent(screeningId)}/seats`, {
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+    });
+
+    const data = await response.json().catch(() => ({}));
+
+    if (response.ok) {
+        return data;
+    }
+
+    // Fallback mock when booking routes are not yet merged into main
+    if (response.status === 404) {
+        const capacity = fallbackCapacity === 200 ? 200 : 100;
+        return {
+            screeningId: Number(screeningId),
+            capacity,
+            occupiedSeats: structuredClone(MOCK_OCCUPIED_BY_CAPACITY[capacity]),
+            reservedSeats: [{ row: 1, number: 1 }],
+        };
+    }
+
+    throw new Error(data.error?.message || data.error || "Could not load seat availability.");
+}
+
+export async function createSeatBooking({ screeningId, email, seats }) {
+    const response = await fetch("/api/bookings", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+            screeningId: Number(screeningId),
+            email,
+            seats,
+        }),
+    });
+
+    const data = await response.json().catch(() => ({}));
+
+    if (response.ok) {
+        return data;
+    }
+
+    // Fallback mock when booking routes are not yet merged into main
+    if (response.status === 404) {
+        const holdExpiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+        const amountCents = seats.length * 1490;
+        return {
+            bookingId: Math.floor(100000 + (Date.now() % 899999)),
+            screeningId: Number(screeningId),
+            email: email.trim(),
+            seats,
+            amountCents,
+            currency: "eur",
+            status: "held",
+            holdExpiresAt,
+            selectionExpiresAt: holdExpiresAt,
+        };
+    }
+
+    throw new Error(data.error?.message || data.error || "Could not create seat reservation.");
+}
+
+// --- End of Seat Selection & Booking API Helpers ---
