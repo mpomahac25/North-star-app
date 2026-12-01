@@ -2,7 +2,9 @@ import { Home, Compass, ShoppingCart, ShieldCheck, User } from "lucide-react";
 import { NavLink } from "react-router-dom";
 import "./BottomNav.css";
 
-export default function BottomNav({ isAdmin }) {
+export default function BottomNav({ isAdmin, isLoggedIn }) {
+    const profilePath = isLoggedIn ? "/profile" : "/login";
+
     return (
         <nav className="bottom-nav" aria-label="Mobile navigation">
             <NavLink to="/" className="nav-link-wrapper">
@@ -43,7 +45,7 @@ export default function BottomNav({ isAdmin }) {
                 </NavLink>
             )}
 
-            <NavLink to="/profile" className="nav-link-wrapper">
+            <NavLink to={profilePath} className="nav-link-wrapper">
                 {({ isActive }) => (
                     <div className={`nav-item ${isActive ? "active" : ""}`}>
                         <User size={20} fill={isActive ? "currentColor" : "none"} />

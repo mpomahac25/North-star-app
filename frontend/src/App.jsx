@@ -149,7 +149,7 @@ export default function App() {
                     />
                 </Routes>
             </main>
-            <BottomNav isAdmin={isAdmin} />
+            <BottomNav isAdmin={isAdmin} isLoggedIn={isLoggedIn} />
         </Router>
     );
 }
