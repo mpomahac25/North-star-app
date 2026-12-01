@@ -10,53 +10,151 @@ function fail(status, code, message) {
     throw new BookingRuleError(status, code, message);
 }
 
-export function validateBookingCreation({ screeningId, email, seats, capacity } = {}) {
-    if (!Number.isSafeInteger(screeningId) || screeningId < 1 || screeningId > 2147483647) {
-        fail(400, "INVALID_SCREENING_ID", "A valid screening ID is required.");
+export function validateBookingCreation({
+    screeningId,
+    email,
+    seats,
+    capacity
+} = {}) {
+    const WHEELCHAIR_CAPACITY = 10;
+
+    if (
+        !Number.isSafeInteger(screeningId) ||
+        screeningId < 1 ||
+        screeningId > 2147483647
+    ) {
+        fail(
+            400,
+            "INVALID_SCREENING_ID",
+            "A valid screening ID is required."
+        );
     }
 
-    if (typeof email !== "string" || email.length > 254 ||
-        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
-        fail(400, "INVALID_EMAIL", "A valid email address is required.");
+    if (
+        typeof email !== "string" ||
+        email.length > 254 ||
+        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
+    ) {
+        fail(
+            400,
+            "INVALID_EMAIL",
+            "A valid email address is required."
+        );
     }
 
-    if (!Number.isSafeInteger(capacity) || capacity < 1) {
-        fail(400, "INVALID_CAPACITY", "The screening capacity is invalid.");
+    if (
+        !Number.isSafeInteger(capacity) ||
+        capacity < 1
+    ) {
+        fail(
+            400,
+            "INVALID_CAPACITY",
+            "The screening capacity is invalid."
+        );
     }
 
-    if (!Array.isArray(seats) || seats.length === 0 || seats.length > capacity) {
-        fail(400, "INVALID_SEATS", "The selected seats are invalid.");
+    const totalCapacity = capacity + WHEELCHAIR_CAPACITY;
+
+    if (
+        !Array.isArray(seats) ||
+        seats.length === 0 ||
+        seats.length > totalCapacity
+    ) {
+        fail(
+            400,
+            "INVALID_SEATS",
+            "The selected seats are invalid."
+        );
     }
 
     const selected = new Set();
+
     const totalRows = Math.ceil(capacity / 10);
 
     for (const seat of seats) {
-        if (!Number.isSafeInteger(seat?.row) || !Number.isSafeInteger(seat?.number) ||
-            seat.row < 1 || seat.number < 1 || seat.number > 10 || seat.row === 13) {
-            fail(400, "INVALID_SEATS", "The selected seats are invalid.");
+        if (
+            !Number.isSafeInteger(seat?.row) ||
+            !Number.isSafeInteger(seat?.number) ||
+            seat.row < 0 ||
+            seat.number < 1
+        ) {
+            fail(
+                400,
+                "INVALID_SEATS",
+                "The selected seats are invalid."
+            );
         }
 
-        const rowIndex = seat.row > 13 ? seat.row - 1 : seat.row;
+        // Wheelchair spaces W1-W10.
+        if (seat.row === 0) {
+            if (seat.number > WHEELCHAIR_CAPACITY) {
+                fail(
+                    400,
+                    "INVALID_WHEELCHAIR_SPACE",
+                    "The wheelchair space does not exist."
+                );
+            }
+        } else {
+            // Existing validation for regular seating.
+            if (
+                seat.number > 10 ||
+                seat.row === 13
+            ) {
+                fail(
+                    400,
+                    "INVALID_SEATS",
+                    "The selected seats are invalid."
+                );
+            }
 
-        if (rowIndex > totalRows) {
-            fail(400, "INVALID_SEATS", "The selected seats are invalid.");
-        }
+            const rowIndex =
+                seat.row > 13
+                    ? seat.row - 1
+                    : seat.row;
 
-        const remainingSeats = capacity - (rowIndex - 1) * 10;
+            if (rowIndex > totalRows) {
+                fail(
+                    400,
+                    "INVALID_SEATS",
+                    "The selected seats are invalid."
+                );
+            }
 
-        if (seat.number > Math.min(10, remainingSeats)) {
-            fail(400, "INVALID_SEATS", "The selected seats are invalid.");
-        }
+            const remainingSeats =
+                capacity - (rowIndex - 1) * 10;
 
-        if (seat.row === 1 && seat.number === 1) {
-            fail(409, "SEAT_RESERVED", "This seat is reserved by the cinema.");
+            if (
+                seat.number >
+                Math.min(10, remainingSeats)
+            ) {
+                fail(
+                    400,
+                    "INVALID_SEATS",
+                    "The selected seats are invalid."
+                );
+            }
+
+            // Seat #1 belongs to the cinema owner.
+            if (
+                seat.row === 1 &&
+                seat.number === 1
+            ) {
+                fail(
+                    409,
+                    "SEAT_RESERVED",
+                    "This seat is reserved by the cinema."
+                );
+            }
         }
 
         const key = `${seat.row}:${seat.number}`;
 
         if (selected.has(key)) {
-            fail(400, "DUPLICATE_SEATS", "The same seat was selected more than once.");
+            fail(
+                400,
+                "DUPLICATE_SEATS",
+                "The same seat was selected more than once."
+            );
         }
 
         selected.add(key);

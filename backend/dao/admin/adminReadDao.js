@@ -57,6 +57,8 @@ export async function listAdminSales(database = pool) {
         city: row.city,
         roomName: row.room_name,
         capacity: row.capacity,
+        wheelchairCapacity: 10,
+        totalCapacity: row.capacity + 10,
         date: row.date,
         showtime: row.showtime,
         ticketPrice: Number(row.ticket_price),

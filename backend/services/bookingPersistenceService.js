@@ -42,9 +42,29 @@ function validateBookingInput({ screeningId, email, seats }) {
     const selected = new Set();
 
     for (const seat of seats) {
-        if (!Number.isSafeInteger(seat?.row) || seat.row < 1 ||
-            !Number.isSafeInteger(seat?.number) || seat.number < 1) {
-            throw new BookingPersistenceError(400, "INVALID_SEATS", "Seat coordinates must be positive integers.");
+        if (
+            !Number.isSafeInteger(seat?.row) ||
+            !Number.isSafeInteger(seat?.number) ||
+            seat.row < 0 ||
+            seat.number < 1
+        ) {
+            throw new BookingPersistenceError(
+                400,
+                "INVALID_SEATS",
+                "Invalid seat coordinates."
+            );
+        }
+
+        // Wheelchair spaces use row 0 and numbers 1-10.
+        if (
+            seat.row === 0 &&
+            seat.number > 10
+        ) {
+            throw new BookingPersistenceError(
+                400,
+                "INVALID_WHEELCHAIR_SPACE",
+                "The wheelchair space does not exist."
+            );
         }
 
         const key = `${seat.row}:${seat.number}`;
@@ -80,7 +100,9 @@ export async function createHeldBooking(booking, {
             throw new BookingPersistenceError(409, "SCREENING_STARTED", "The screening is no longer available for booking.");
         }
 
-        if (booking.seats.length > screening.capacity) {
+        const totalCapacity = screening.capacity + 10;
+
+        if (booking.seats.length > totalCapacity) {
             throw new BookingPersistenceError(400, "TOO_MANY_SEATS", "The selected seat count exceeds room capacity.");
         }
 

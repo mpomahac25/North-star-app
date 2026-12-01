@@ -77,8 +77,23 @@ export async function getScreeningSeatAvailability(screeningId, {
         return {
             screeningId,
             capacity: screening.capacity,
+            wheelchairCapacity: 10,
+            totalCapacity: screening.capacity + 10,
+
+            wheelchairSpaces: Array.from(
+                { length: 10 },
+                (_, index) => ({
+                    id: `W${index + 1}`,
+                    row: 0,
+                    number: index + 1
+                })
+            ),
+
             occupiedSeats,
-            reservedSeats: [{ row: 1, number: 1 }]
+
+            reservedSeats: [
+                { row: 1, number: 1 }
+            ]
         };
     });
 }
