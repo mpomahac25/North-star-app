@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomUUID, randomBytes, createHash } from "node:crypto";
 
 import {
     findBookingById,
@@ -106,7 +106,8 @@ export async function createHeldBooking(booking, {
     quote = quoteBookingPrices,
     createOrder = insertHeldBooking,
     createSeats = insertBookingSeats,
-    now = Date.now
+    now = Date.now,
+    createGuestToken = () => randomBytes(32).toString("base64url")
 } = {}) {
     validateBookingInput(booking);
     const currentTime = new Date(now());
@@ -263,6 +264,16 @@ export async function createHeldBooking(booking, {
             ? "reserved"
             : "held";
 
+        const guestAccessToken = booking.userId == null
+            ? createGuestToken()
+            : null;
+
+        const guestAccessTokenHash = guestAccessToken
+            ? createHash("sha256")
+                .update(guestAccessToken)
+                .digest("hex")
+            : null;
+
         const bookingId = await createOrder({
             screeningId: booking.screeningId,
             email: booking.email.trim(),
@@ -271,7 +282,8 @@ export async function createHeldBooking(booking, {
             currency: "eur",
             holdExpiresAt,
             status,
-            bookingMode
+            bookingMode,
+            guestAccessTokenHash
         }, client);
 
         await createSeats({
@@ -283,6 +295,9 @@ export async function createHeldBooking(booking, {
 
         return {
             bookingId,
+            ...(guestAccessToken && {
+                bookingAccessToken: guestAccessToken
+            }),
             screeningId: booking.screeningId,
             email: booking.email.trim(),
             seats: booking.seats,

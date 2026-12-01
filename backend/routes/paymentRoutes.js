@@ -43,7 +43,8 @@ export function createPaymentRouter({
             const customer = await resolveCustomer(req);
 
             const { reused, ...session } = await checkout(bookingId, {
-                customer
+                customer,
+                guestToken: req.get("x-booking-token") ?? null
             });
 
             return res.status(reused ? 200 : 201).json(session);

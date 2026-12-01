@@ -38,7 +38,8 @@ describe("Payment Checkout API", () => {
         expect(response.body).toEqual(SESSION);
         expect(checkout).toHaveBeenCalledTimes(1);
         expect(checkout).toHaveBeenCalledWith(123, {
-            customer: null
+            customer: null,
+            guestToken: null
         });
     });
 
@@ -56,7 +57,8 @@ describe("Payment Checkout API", () => {
         expect(response.body).toEqual(SESSION);
         expect(checkout).toHaveBeenCalledTimes(1);
         expect(checkout).toHaveBeenCalledWith(123, {
-            customer: null
+            customer: null,
+            guestToken: null
         });
     });
 

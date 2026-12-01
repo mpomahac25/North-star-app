@@ -70,18 +70,27 @@ export async function insertHeldBooking({
     currency,
     holdExpiresAt,
     status = "held",
-    bookingMode = "checkout"
+    bookingMode = "checkout",
+    guestAccessTokenHash = null
 }, database = pool) {
     const result = await database.query(
         `INSERT INTO orders (
-            screening_id, user_id, guest_email, status_id,
-            amount_cents, currency, hold_expires_at, booking_mode
+            screening_id,
+            user_id,
+            guest_email,
+            status_id,
+            amount_cents,
+            currency,
+            hold_expires_at,
+            booking_mode,
+            guest_access_token_hash
          )
          VALUES (
             $1, $2, $3,
             (SELECT id FROM order_statuses WHERE name = $7),
-            $4, $5, $6, $8
-         ) RETURNING id`,
+            $4, $5, $6, $8, $9
+         )
+         RETURNING id`,
         [
             screeningId,
             userId,
@@ -90,7 +99,8 @@ export async function insertHeldBooking({
             currency,
             holdExpiresAt,
             status,
-            bookingMode
+            bookingMode,
+            guestAccessTokenHash
         ]
     );
 
@@ -266,4 +276,46 @@ export async function expireInactiveBookings({
         reservedExpired: Number(row.reserved_expired),
         seatsReleased: Number(row.seats_released)
     };
+}
+
+export async function cancelUnpaidBooking(
+    bookingId,
+    database = pool
+) {
+    const result = await database.query(
+        `UPDATE orders
+         SET status_id = (
+                 SELECT id
+                 FROM order_statuses
+                 WHERE name = 'cancelled'
+             ),
+             updated_at = NOW()
+         WHERE id = $1
+           AND status_id IN (
+               SELECT id
+               FROM order_statuses
+               WHERE name IN ('held', 'reserved')
+           )
+         RETURNING id`,
+        [bookingId]
+    );
+
+    if (result.rowCount !== 1) {
+        return false;
+    }
+
+    await database.query(
+        `UPDATE reservations
+         SET status_id = (
+                 SELECT id
+                 FROM reservation_statuses
+                 WHERE name = 'cancelled'
+             ),
+             released_at = NOW()
+         WHERE order_id = $1
+           AND released_at IS NULL`,
+        [bookingId]
+    );
+
+    return true;
 }

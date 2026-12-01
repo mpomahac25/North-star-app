@@ -1,4 +1,5 @@
 import { jest } from '@jest/globals';
+import { createHash } from 'node:crypto';
 
 const readDaoMocks = { findPaymentById: jest.fn(), listPaymentsByBookingId: jest.fn() };
 const writeDaoMocks = { createPaymentAttempt: jest.fn(), storeCheckoutSession: jest.fn() };
@@ -26,6 +27,12 @@ const SESSION = {
     checkoutUrl: 'https://checkout.stripe.com/example'
 };
 
+const GUEST_TOKEN = 'A'.repeat(43);
+
+const GUEST_TOKEN_HASH = createHash('sha256')
+    .update(GUEST_TOKEN)
+    .digest('hex');
+
 function jsonResponse(data, status = 200) {
     return new Response(JSON.stringify(data), {
         status,
@@ -44,6 +51,8 @@ function setup() {
     const findBooking = jest.fn(async () => ({
         id: DETAILS.bookingId,
         screeningId: 7,
+        userId: null,
+        guestAccessTokenHash: GUEST_TOKEN_HASH,
         status: 'held',
         holdExpiresAt: new Date('2026-11-26T10:15:00.000Z'),
         paymentExpiresAt: null
@@ -57,6 +66,7 @@ function setup() {
             findBooking,
             validateCheckout,
             prepare,
+            guestToken: GUEST_TOKEN,
             paymentUrl: 'http://payment:3004',
             request,
             now: () => currentTime

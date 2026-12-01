@@ -6,6 +6,7 @@ const CHECKOUT_ID = "b37ed126-fd9a-430c-b9e1-0c82fc3a976e";
 const BOOKING = {
     id: 123,
     screeningId: 7,
+    userId: 12,
     status: "held",
     holdExpiresAt: new Date("2026-11-26T12:15:00Z"),
     paymentExpiresAt: null
@@ -23,7 +24,8 @@ function createDependencies() {
     return {
         findBooking: jest.fn(async () => BOOKING),
         validateCheckout: jest.fn(async () => ({ valid: true })),
-        prepare: jest.fn(async () => DETAILS)
+        prepare: jest.fn(async () => DETAILS),
+        customer: { id: 12 },
     };
 }
 
@@ -75,5 +77,26 @@ describe("Persistent payment preparation", () => {
             status: 400, code: "INVALID_BOOKING_ID"
         });
         expect(dependencies.findBooking).not.toHaveBeenCalled();
+    });
+
+    test("rejects guest Checkout without the booking access token", async () => {
+        const dependencies = createDependencies();
+
+        dependencies.findBooking.mockResolvedValue({
+            ...BOOKING,
+            userId: null,
+            guestAccessTokenHash: "a".repeat(64)
+        });
+
+        dependencies.customer = null;
+
+        await expect(
+            prepareBookingForPayment(123, dependencies)
+        ).rejects.toMatchObject({
+            status: 403,
+            code: "BOOKING_ACCESS_DENIED"
+        });
+
+        expect(dependencies.prepare).not.toHaveBeenCalled();
     });
 });

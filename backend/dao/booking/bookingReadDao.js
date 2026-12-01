@@ -8,6 +8,7 @@ function mapBooking(row) {
         screeningId: row.screening_id,
         userId: row.user_id,
         email: row.guest_email,
+        guestAccessTokenHash: row.guest_access_token_hash,
         status: row.status,
         amountCents: row.amount_cents,
         currency: row.currency,
@@ -150,4 +151,96 @@ export async function countCustomerCommittedTickets(
     );
 
     return result.rows[0].ticket_count;
+}
+
+export async function listCustomerBookings(
+    userId,
+    database = pool
+) {
+    const result = await database.query(
+        `SELECT
+            o.id,
+            o.screening_id,
+            o.amount_cents,
+            o.currency,
+            o.booking_mode,
+            o.created_at,
+            o.paid_at,
+            o.hold_expires_at,
+            o.payment_expires_at,
+            os.name AS status,
+            sc.start_time,
+            m.title AS movie_title,
+            t.name AS theatre_name,
+            rm.name AS room_name
+         FROM orders o
+         JOIN order_statuses os ON os.id = o.status_id
+         JOIN screenings sc ON sc.id = o.screening_id
+         JOIN movies m ON m.id = sc.movie_id
+         JOIN rooms rm ON rm.id = sc.room_id
+         JOIN theatres t ON t.id = rm.theatre_id
+         WHERE o.user_id = $1
+         ORDER BY o.created_at DESC, o.id DESC
+         LIMIT 100`,
+        [userId]
+    );
+
+    const bookings = result.rows.map(row => ({
+        bookingId: row.id,
+        screeningId: row.screening_id,
+        movieTitle: row.movie_title,
+        theatreName: row.theatre_name,
+        roomName: row.room_name,
+        screeningStartTime: row.start_time,
+        status: row.status,
+        bookingMode: row.booking_mode,
+        amountCents: row.amount_cents,
+        currency: row.currency,
+        createdAt: row.created_at,
+        paidAt: row.paid_at,
+        holdExpiresAt: row.hold_expires_at,
+        paymentExpiresAt: row.payment_expires_at,
+        tickets: []
+    }));
+
+    if (bookings.length === 0) {
+        return bookings;
+    }
+
+    const bookingIds = bookings.map(booking => booking.bookingId);
+
+    const seatResult = await database.query(
+        `SELECT
+            r.order_id,
+            r.seat_row,
+            r.seat_number,
+            r.price,
+            r.ticket_type,
+            r.discount_type,
+            r.released_at,
+            rs.name AS status
+         FROM reservations r
+         JOIN reservation_statuses rs ON rs.id = r.status_id
+         WHERE r.order_id = ANY($1::INTEGER[])
+         ORDER BY r.order_id, r.seat_row, r.seat_number`,
+        [bookingIds]
+    );
+
+    const byId = new Map(
+        bookings.map(booking => [booking.bookingId, booking])
+    );
+
+    for (const row of seatResult.rows) {
+        byId.get(row.order_id).tickets.push({
+            row: row.seat_row,
+            number: row.seat_number,
+            ticketType: row.ticket_type,
+            discountType: row.discount_type,
+            priceCents: Math.round(Number(row.price) * 100),
+            status: row.status,
+            releasedAt: row.released_at
+        });
+    }
+
+    return bookings;
 }

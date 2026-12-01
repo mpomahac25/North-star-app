@@ -28,6 +28,7 @@ function createDependencies(overrides = {}) {
         createSeats: jest.fn(async () => undefined),
         lockCustomer: jest.fn(async () => true),
         countCustomerTickets: jest.fn(async () => 0),
+        createGuestToken: jest.fn(() => "A".repeat(43)),
 
         quote: jest.fn(async ({ unitPriceCents, seats }) => ({
             valid: true,
@@ -79,6 +80,7 @@ describe("Persistent booking creation", () => {
 
         expect(result).toEqual({
             bookingId: 123,
+            bookingAccessToken: "A".repeat(43),
             screeningId: 7,
             email: "guest@example.com",
             seats: BOOKING.seats,

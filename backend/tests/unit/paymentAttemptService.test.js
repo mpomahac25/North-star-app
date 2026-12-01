@@ -1,4 +1,5 @@
 import { jest } from '@jest/globals';
+import { createHash } from 'node:crypto';
 
 const readDaoMocks = {
     findPaymentById: jest.fn(),
@@ -25,6 +26,12 @@ const DETAILS = {
 };
 const PAYMENT_ID = '8f3b3e0b-8a1d-4b82-9fd6-2ef79a809a50';
 
+const GUEST_TOKEN = 'A'.repeat(43);
+
+const GUEST_TOKEN_HASH = createHash('sha256')
+    .update(GUEST_TOKEN)
+    .digest('hex');
+
 function existingPayment(overrides = {}) {
     return {
         id: PAYMENT_ID,
@@ -42,15 +49,24 @@ function setup(overrides = {}) {
     const findBooking = jest.fn(async () => ({
         id: DETAILS.bookingId,
         screeningId: 7,
+        userId: null,
+        guestAccessTokenHash: GUEST_TOKEN_HASH,
         status: 'held',
         holdExpiresAt: new Date('2026-11-20T12:15:00.000Z'),
         paymentExpiresAt: null
     }));
+
     const validateCheckout = jest.fn(async () => ({ valid: true }));
     const prepare = jest.fn(async () => ({ ...DETAILS, ...overrides }));
 
     return {
-        options: { findBooking, validateCheckout, prepare, now: () => NOW }
+        options: {
+            findBooking,
+            validateCheckout,
+            prepare,
+            guestToken: GUEST_TOKEN,
+            now: () => NOW
+        }
     };
 }
 
