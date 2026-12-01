@@ -31,7 +31,13 @@ const screenings = [
   },
 ];
 
-async function mockSelectSeatsApis(page) {
+async function mockSelectSeatsApis(
+  page,
+  occupiedSeats = [
+    { row: 3, number: 25 },
+    { row: 3, number: 26 },
+  ],
+) {
   await page.route(
     (url) => url.pathname === "/api/movies/1",
     (route) =>
@@ -61,10 +67,7 @@ async function mockSelectSeatsApis(page) {
         body: JSON.stringify({
           screeningId: 10,
           capacity: 100,
-          occupiedSeats: [
-            { row: 3, number: 25 },
-            { row: 3, number: 26 },
-          ],
+          occupiedSeats,
           reservedSeats: [{ row: 1, number: 1 }],
         }),
       }),
@@ -72,6 +75,87 @@ async function mockSelectSeatsApis(page) {
 }
 
 test.describe("Select Seats Page", () => {
+  test("restores the cart item's selected seats when editing it", async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      sessionStorage.setItem(
+        "rio_cart_items",
+        JSON.stringify([
+          {
+            id: "screening-10",
+            screeningId: "10",
+            movieId: "1",
+            movieTitle: "Shang-Chi",
+            posterUrl:
+              "data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=",
+            theatre: "Oulu Cinema · Room 1",
+            showtime: "09 Dec 2030 · 19:00",
+            seats: [
+              { row: 2, number: 15 },
+              { row: 2, number: 16 },
+            ],
+            priceCents: 2980,
+          },
+        ]),
+      );
+    });
+    await mockSelectSeatsApis(page);
+    await page.goto("/cart");
+
+    await page.getByRole("link", { name: "Edit seats" }).click();
+
+    await expect(page).toHaveURL(/\/seats\/1\?screeningId=10$/);
+    await expect(
+      page.getByRole("button", { name: "Row 2 Seat 15 (selected)" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      page.getByRole("button", { name: "Row 2 Seat 16 (selected)" }),
+    ).toHaveAttribute("aria-pressed", "true");
+  });
+
+  test("does not restore a selected seat that became occupied", async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      sessionStorage.setItem(
+        "rio_cart_items",
+        JSON.stringify([
+          {
+            id: "screening-10",
+            screeningId: "10",
+            movieId: "1",
+            movieTitle: "Shang-Chi",
+            theatre: "Oulu Cinema · Room 1",
+            showtime: "09 Dec 2030 · 19:00",
+            seats: [
+              { row: 2, number: 15 },
+              { row: 2, number: 16 },
+            ],
+            priceCents: 2980,
+          },
+        ]),
+      );
+    });
+    await mockSelectSeatsApis(page, [
+      { row: 2, number: 15 },
+      { row: 3, number: 25 },
+    ]);
+    await page.goto("/cart");
+
+    await page.getByRole("link", { name: "Edit seats" }).click();
+
+    await expect(page.getByRole("alert")).toContainText(
+      "Some previously selected seats are no longer available",
+    );
+    await expect(
+      page.getByRole("button", { name: "Row 2 Seat 15 (occupied)" }),
+    ).toHaveAttribute("aria-disabled", "true");
+    await expect(
+      page.getByRole("button", { name: "Row 2 Seat 16 (selected)" }),
+    ).toHaveAttribute("aria-pressed", "true");
+  });
+
   test("Renders SVG seat map with screen at bottom near Seat 1 and enforces owner seat lock", async ({
     page,
   }) => {

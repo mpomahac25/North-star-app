@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   useLocation,
   useNavigate,
@@ -69,6 +69,47 @@ function getDateKey(isoString) {
   return date.toLocaleDateString("en-CA", { timeZone: "Europe/Helsinki" });
 }
 
+function restoreAvailableSeats(savedSeats, capacity, unavailableSeats) {
+  const validSeatKeys = new Set(
+    generateSeatRows(capacity).flatMap((row) =>
+      row.displaySeats.map((seat) => getSeatKey(seat.row, seat.number)),
+    ),
+  );
+  const unavailableSeatKeys = new Set(
+    [{ row: 1, number: 1 }, ...unavailableSeats]
+      .filter(
+        (seat) =>
+          Number.isSafeInteger(seat?.row) && Number.isSafeInteger(seat?.number),
+      )
+      .map((seat) => getSeatKey(seat.row, seat.number)),
+  );
+  const restored = [];
+  const restoredKeys = new Set();
+
+  for (const seat of savedSeats) {
+    if (
+      !Number.isSafeInteger(seat?.row) ||
+      !Number.isSafeInteger(seat?.number)
+    ) {
+      continue;
+    }
+
+    const key = getSeatKey(seat.row, seat.number);
+    if (
+      !validSeatKeys.has(key) ||
+      unavailableSeatKeys.has(key) ||
+      restoredKeys.has(key)
+    ) {
+      continue;
+    }
+
+    restored.push({ row: seat.row, number: seat.number });
+    restoredKeys.add(key);
+  }
+
+  return restored;
+}
+
 export default function SelectSeatsPage() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -86,6 +127,14 @@ export default function SelectSeatsPage() {
     searchParams.get("screeningId") ||
     location.state?.selectedScreeningId ||
     "";
+  const pendingSeatSelectionRef = useRef(
+    Array.isArray(location.state?.selectedSeats)
+      ? {
+          screeningId: String(initialScreeningId),
+          seats: location.state.selectedSeats,
+        }
+      : null,
+  );
   const [selectedScreeningId, setSelectedScreeningId] = useState(
     String(initialScreeningId),
   );
@@ -226,6 +275,14 @@ export default function SelectSeatsPage() {
           ...activeScreening,
           capacity: seatData?.capacity,
         });
+        const unavailableSeats = [
+          ...(Array.isArray(seatData?.occupiedSeats)
+            ? seatData.occupiedSeats
+            : []),
+          ...(Array.isArray(seatData?.reservedSeats)
+            ? seatData.reservedSeats
+            : []),
+        ];
 
         setRoomCapacity(resolvedCap);
         setOccupiedSeats(
@@ -237,12 +294,39 @@ export default function SelectSeatsPage() {
             ? seatData.reservedSeats
             : [{ row: 1, number: 1 }],
         );
+
+        const pendingSelection = pendingSeatSelectionRef.current;
+        if (pendingSelection?.screeningId === String(activeScreening.id)) {
+          pendingSeatSelectionRef.current = null;
+          const restoredSeats = restoreAvailableSeats(
+            pendingSelection.seats,
+            resolvedCap,
+            unavailableSeats,
+          );
+          setSelectedSeats(restoredSeats);
+          if (restoredSeats.length < pendingSelection.seats.length) {
+            setSubmitError(
+              "Some previously selected seats are no longer available. Please review your selection.",
+            );
+          }
+        }
       } catch (error) {
         if (!cancelled) {
           setSeatsError(error.message || "Could not load seat map.");
           setRoomCapacity(fallbackCap);
           setOccupiedSeats([]);
           setReservedSeats([{ row: 1, number: 1 }]);
+
+          const pendingSelection = pendingSeatSelectionRef.current;
+          if (pendingSelection?.screeningId === String(activeScreening.id)) {
+            pendingSeatSelectionRef.current = null;
+            const restoredSeats = restoreAvailableSeats(
+              pendingSelection.seats,
+              fallbackCap,
+              [],
+            );
+            setSelectedSeats(restoredSeats);
+          }
         }
       } finally {
         if (!cancelled) {
@@ -431,6 +515,7 @@ export default function SelectSeatsPage() {
     navigate("/cart", {
       state: {
         cartItems: items,
+        cartInvalidItemsCount: storedCart.invalidItemsCount,
         cartStorageUnavailable: storedCart.storageUnavailable || !persisted,
       },
     });

@@ -1,4 +1,5 @@
 export const CART_STORAGE_KEY = "rio_cart_items";
+const CART_CHANGE_EVENT = "rio_cart_items_changed";
 
 export function normalizeCartItem(item) {
   if (
@@ -15,13 +16,23 @@ export function normalizeCartItem(item) {
     return null;
   }
 
-  const seats = item.seats.filter(
-    (seat) =>
-      Number.isSafeInteger(seat?.row) &&
-      seat.row > 0 &&
-      Number.isSafeInteger(seat?.number) &&
-      seat.number > 0,
-  );
+  const seats = [];
+  const seatKeys = new Set();
+  for (const seat of item.seats) {
+    if (
+      !Number.isSafeInteger(seat?.row) ||
+      seat.row <= 0 ||
+      !Number.isSafeInteger(seat?.number) ||
+      seat.number <= 0
+    ) {
+      continue;
+    }
+
+    const key = `${seat.row}:${seat.number}`;
+    if (seatKeys.has(key)) return null;
+    seatKeys.add(key);
+    seats.push({ row: seat.row, number: seat.number });
+  }
   if (seats.length === 0) return null;
 
   return {
@@ -35,41 +46,97 @@ export function normalizeCartItem(item) {
         ? item.theatre.trim()
         : "Rio Cinema",
     showtime: typeof item.showtime === "string" ? item.showtime : "",
-    seats: seats.map(({ row, number }) => ({ row, number })),
+    seats,
     priceCents: item.priceCents,
   };
+}
+
+export function normalizeCartItems(items) {
+  const normalizedItems = [];
+  let invalidItemsCount = 0;
+
+  for (const item of items) {
+    const normalizedItem = normalizeCartItem(item);
+    if (normalizedItem) {
+      normalizedItems.push(normalizedItem);
+    } else {
+      invalidItemsCount += 1;
+    }
+  }
+
+  return { items: normalizedItems, invalidItemsCount };
 }
 
 export function loadCartItems() {
   try {
     const storedItems = window.sessionStorage.getItem(CART_STORAGE_KEY);
-    if (!storedItems) return { items: [], storageUnavailable: false };
+    if (!storedItems) {
+      return {
+        items: [],
+        invalidItemsCount: 0,
+        storageUnavailable: false,
+      };
+    }
 
     const parsedItems = JSON.parse(storedItems);
     if (!Array.isArray(parsedItems)) {
-      return { items: [], storageUnavailable: true };
+      return {
+        items: [],
+        invalidItemsCount: 0,
+        storageUnavailable: true,
+      };
     }
 
     return {
-      items: parsedItems.map(normalizeCartItem).filter(Boolean),
+      ...normalizeCartItems(parsedItems),
       storageUnavailable: false,
     };
   } catch {
-    return { items: [], storageUnavailable: true };
+    return {
+      items: [],
+      invalidItemsCount: 0,
+      storageUnavailable: true,
+    };
   }
 }
 
 export function saveCartItems(items) {
   try {
-    const normalizedItems = items.map(normalizeCartItem).filter(Boolean);
+    const { items: normalizedItems } = normalizeCartItems(items);
     window.sessionStorage.setItem(
       CART_STORAGE_KEY,
       JSON.stringify(normalizedItems),
     );
+    window.dispatchEvent(new Event(CART_CHANGE_EVENT));
     return true;
   } catch {
     return false;
   }
+}
+
+export function getCartTicketCount() {
+  return loadCartItems().items.reduce(
+    (count, item) => count + item.seats.length,
+    0,
+  );
+}
+
+export function subscribeToCartChanges(onChange) {
+  if (typeof window === "undefined") return () => {};
+
+  const handleStorage = (event) => {
+    if (event.key === CART_STORAGE_KEY || event.key === null) {
+      onChange();
+    }
+  };
+
+  window.addEventListener(CART_CHANGE_EVENT, onChange);
+  window.addEventListener("storage", handleStorage);
+
+  return () => {
+    window.removeEventListener(CART_CHANGE_EVENT, onChange);
+    window.removeEventListener("storage", handleStorage);
+  };
 }
 
 export function addCartItem(items, item) {

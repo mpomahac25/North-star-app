@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { Search, ShoppingCart, LogOut, UserRound } from "lucide-react";
 import { NavLink, useNavigate } from "react-router-dom";
 import rioLogo from "../../assets/rio-logo.png";
+import CartCountBadge from "./CartCountBadge";
+import { useCartTicketCount } from "../../utils/useCartTicketCount";
 import "./TopNav.css";
 
 export default function TopNav({
@@ -16,6 +18,7 @@ export default function TopNav({
   const [searchTerm, setSearchTerm] = useState("");
   const [logoutDialogOpen, setLogoutDialogOpen] = useState(false);
   const navigate = useNavigate();
+  const cartTicketCount = useCartTicketCount();
 
   useEffect(() => {
     if (!logoutDialogOpen) return undefined;
@@ -93,8 +96,17 @@ export default function TopNav({
       </div>
 
       <div className="top-nav-right">
-        <NavLink to="/cart" className="top-cart-link">
-          <ShoppingCart size={18} />
+        <NavLink
+          to="/cart"
+          className="top-cart-link"
+          aria-label={
+            cartTicketCount > 0 ? `Cart, ${cartTicketCount} tickets` : "Cart"
+          }
+        >
+          <span className="cart-nav-icon">
+            <ShoppingCart size={18} />
+            <CartCountBadge count={cartTicketCount} />
+          </span>
           <span>Cart</span>
         </NavLink>
         {authState === "checking" ? (

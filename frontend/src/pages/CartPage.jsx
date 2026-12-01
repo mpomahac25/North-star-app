@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
   ArrowUpRight,
@@ -9,9 +9,10 @@ import {
   Trash2,
 } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
+import { fetchMovieScreenings } from "../api";
 import {
   loadCartItems,
-  normalizeCartItem,
+  normalizeCartItems,
   saveCartItems,
 } from "../utils/cartStorage";
 import "./CartPage.css";
@@ -78,6 +79,10 @@ function CartItem({ item, onRemove }) {
           <Link
             className="cart-text-link"
             to={`/seats/${encodeURIComponent(item.movieId)}?screeningId=${encodeURIComponent(item.screeningId)}`}
+            state={{
+              selectedScreeningId: item.screeningId,
+              selectedSeats: item.seats,
+            }}
           >
             <Pencil aria-hidden="true" size={13} />
             Edit seats
@@ -96,7 +101,7 @@ function CartItem({ item, onRemove }) {
   );
 }
 
-function CheckoutPanel({ totalCents }) {
+function CheckoutPanel({ items, totalCents }) {
   return (
     <section
       className="cart-panel checkout-panel"
@@ -110,18 +115,14 @@ function CheckoutPanel({ totalCents }) {
         <span>Total</span>
         <strong>{formatCurrency(totalCents)}</strong>
       </div>
-      <button
+      <Link
         className="checkout-button"
-        disabled
-        title="Checkout is not available yet."
-        type="button"
+        to="/checkout"
+        state={{ cartItems: items }}
       >
         Proceed to checkout
         <ArrowRight aria-hidden="true" size={16} />
-      </button>
-      <p className="checkout-unavailable" role="status">
-        Checkout is not available yet.
-      </p>
+      </Link>
     </section>
   );
 }
@@ -129,18 +130,111 @@ function CheckoutPanel({ totalCents }) {
 export default function CartPage() {
   const location = useLocation();
   const [storedCart] = useState(loadCartItems);
+  const routeCart = Array.isArray(location.state?.cartItems)
+    ? normalizeCartItems(location.state.cartItems)
+    : null;
+  const initialInvalidItemsCount =
+    (routeCart?.invalidItemsCount ?? storedCart.invalidItemsCount) +
+    (Number.isSafeInteger(location.state?.cartInvalidItemsCount)
+      ? location.state.cartInvalidItemsCount
+      : 0);
   const [items, setItems] = useState(() => {
-    const routeItems = location.state?.cartItems;
-    if (Array.isArray(routeItems)) {
-      return routeItems.map(normalizeCartItem).filter(Boolean);
-    }
-    return storedCart.items;
+    return routeCart?.items ?? storedCart.items;
   });
+  const itemsRef = useRef(items);
+  const [cartNotice, setCartNotice] = useState(() =>
+    initialInvalidItemsCount > 0
+      ? "A cart item with invalid or duplicate seat data was removed. Please review your cart."
+      : "",
+  );
   const [storageWarning, setStorageWarning] = useState(
     Boolean(
       location.state?.cartStorageUnavailable || storedCart.storageUnavailable,
     ),
   );
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function validateScreenings() {
+      const notices = [];
+      if (initialInvalidItemsCount > 0) {
+        notices.push(
+          "A cart item with invalid or duplicate seat data was removed. Please review your cart.",
+        );
+        if (!saveCartItems(itemsRef.current)) {
+          setStorageWarning(true);
+        }
+      }
+
+      const movieIds = [
+        ...new Set(itemsRef.current.map((item) => item.movieId)),
+      ];
+      const results = await Promise.all(
+        movieIds.map(async (movieId) => {
+          try {
+            const screenings = await fetchMovieScreenings(movieId);
+            if (!Array.isArray(screenings)) {
+              throw new Error("Screening list response was invalid.");
+            }
+            return {
+              movieId,
+              screeningIds: new Set(
+                screenings
+                  .filter((screening) => screening?.id != null)
+                  .map((screening) => String(screening.id)),
+              ),
+            };
+          } catch {
+            return { movieId, screeningIds: null };
+          }
+        }),
+      );
+
+      if (cancelled) return;
+
+      const verifiedScreenings = new Map(
+        results.map((result) => [result.movieId, result.screeningIds]),
+      );
+      const unavailableItems = itemsRef.current.filter((item) => {
+        const screeningIds = verifiedScreenings.get(item.movieId);
+        return screeningIds && !screeningIds.has(item.screeningId);
+      });
+
+      if (unavailableItems.length > 0) {
+        const unavailableKeys = new Set(
+          unavailableItems.map((item) => `${item.movieId}:${item.screeningId}`),
+        );
+        const nextItems = itemsRef.current.filter(
+          (item) => !unavailableKeys.has(`${item.movieId}:${item.screeningId}`),
+        );
+        itemsRef.current = nextItems;
+        setItems(nextItems);
+        if (!saveCartItems(nextItems)) {
+          setStorageWarning(true);
+        }
+        notices.push(
+          `${unavailableItems.length} screening${unavailableItems.length === 1 ? "" : "s"} no longer available and removed from your cart.`,
+        );
+      }
+
+      const unverifiedCount = results.filter(
+        (result) => result.screeningIds === null,
+      ).length;
+      if (unverifiedCount > 0) {
+        notices.push(
+          `Could not verify availability for ${unverifiedCount} screening list${unverifiedCount === 1 ? "" : "s"}. Your cart items were kept; please review them before checkout.`,
+        );
+      }
+
+      setCartNotice(notices.join(" "));
+    }
+
+    validateScreenings();
+    return () => {
+      cancelled = true;
+    };
+  }, [initialInvalidItemsCount]);
 
   const ticketCount = items.reduce(
     (count, item) => count + item.seats.length,
@@ -155,6 +249,7 @@ export default function CartPage() {
 
   function removeItem(itemId) {
     const nextItems = items.filter((item) => item.id !== itemId);
+    itemsRef.current = nextItems;
     setItems(nextItems);
     if (!saveCartItems(nextItems)) {
       setStorageWarning(true);
@@ -181,6 +276,12 @@ export default function CartPage() {
         <p className="cart-storage-warning" role="status">
           This cart is available only until you leave this page because browser
           storage is unavailable.
+        </p>
+      )}
+
+      {cartNotice && (
+        <p className="cart-storage-warning" role="status">
+          {cartNotice}
         </p>
       )}
 
@@ -220,7 +321,7 @@ export default function CartPage() {
             </p>
           </div>
 
-          <CheckoutPanel totalCents={totalCents} />
+          <CheckoutPanel items={items} totalCents={totalCents} />
         </div>
       ) : (
         <section className="cart-empty cart-panel" aria-live="polite">

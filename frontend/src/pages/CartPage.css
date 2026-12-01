@@ -276,15 +276,18 @@
   font: inherit;
   font-size: 12px;
   font-weight: 700;
-  opacity: 0.65;
-  cursor: not-allowed;
+  text-decoration: none;
+  cursor: pointer;
+  transition: opacity 0.15s ease;
 }
 
-.checkout-unavailable {
-  margin-top: 9px;
-  color: var(--text-muted-dark);
-  font-size: 10px;
-  text-align: center;
+.checkout-button:hover {
+  opacity: 0.9;
+}
+
+.checkout-button:focus-visible {
+  outline: 2px solid var(--gold-warm);
+  outline-offset: 3px;
 }
 
 .cart-empty {
