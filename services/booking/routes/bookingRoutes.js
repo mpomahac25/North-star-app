@@ -7,11 +7,16 @@ import {
     analyzeSeatMap
 } from "../services/bookingRules.js";
 
+import {
+    calculateTicketPrices
+} from "../services/pricingRules.js";
+
 export function createBookingRouter({
     validateCreation = validateBookingCreation,
     validateCheckout = validateCheckoutEligibility,
     validatePayment = validatePaymentTransition,
-    analyzeSeating = analyzeSeatMap
+    analyzeSeating = analyzeSeatMap,
+    calculatePricing = calculateTicketPrices
 } = {}) {
     const router = express.Router();
 
@@ -61,6 +66,14 @@ export function createBookingRouter({
             const result = analyzeSeating(req.body);
 
             return res.json(result);
+        } catch (error) {
+            return handleError(res, error);
+        }
+    });
+
+    router.post("/internal/bookings/pricing/quote", (req, res) => {
+        try {
+            return res.json(calculatePricing(req.body));
         } catch (error) {
             return handleError(res, error);
         }

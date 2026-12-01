@@ -22,9 +22,13 @@ import {
 export async function createPublicBooking(input, {
     findScreening = findScreeningForBooking,
     validate = validateBookingRequest,
-    create = createHeldBooking
+    create = createHeldBooking,
+    customer = null
 } = {}) {
     const screeningId = input?.screeningId;
+
+    const email = customer?.email ?? input?.email;
+    const userId = customer?.id ?? null;
 
     if (!Number.isSafeInteger(screeningId) || screeningId < 1 || screeningId > 2147483647) {
         throw new BookingPersistenceError(400, "INVALID_SCREENING_ID", "A valid screening ID is required.");
@@ -38,14 +42,15 @@ export async function createPublicBooking(input, {
 
     await validate({
         screeningId,
-        email: input.email,
+        email,
         seats: input.seats,
         capacity: screening.capacity
     });
 
     const result = await create({
         screeningId,
-        email: input.email,
+        email,
+        userId,
         seats: input.seats
     });
 

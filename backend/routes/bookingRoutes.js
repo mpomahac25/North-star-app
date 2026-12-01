@@ -13,6 +13,10 @@ import {
     BookingRulesClientError
 } from "../services/bookingRulesClient.js";
 
+import {
+    resolveBookingCustomer
+} from "../services/bookingCustomerService.js";
+
 const MAX_TICKET_COUNT = 5010;
 
 function parseScreeningId(rawId) {
@@ -55,7 +59,8 @@ function parseTicketCount(rawCount) {
 
 export function createBookingRouter({
     createBooking = createPublicBooking,
-    getSeats = getScreeningSeatAnalysis
+    getSeats = getScreeningSeatAnalysis,
+    resolveCustomer = resolveBookingCustomer
 } = {}) {
     const router = express.Router();
 
@@ -85,7 +90,11 @@ export function createBookingRouter({
     // Create a persistent booking.
     router.post("/api/bookings", async (req, res) => {
         try {
-            const result = await createBooking(req.body);
+            const customer = await resolveCustomer(req);
+
+            const result = await createBooking(req.body, {
+                customer
+            });
 
             return res.status(201).json(result);
         } catch (error) {

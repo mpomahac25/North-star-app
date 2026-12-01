@@ -63,20 +63,35 @@ export async function insertHeldBooking({
 export async function insertBookingSeats({
     bookingId,
     screeningId,
-    seats,
-    unitPriceCents
+    tickets
 }, database = pool) {
-    const price = (unitPriceCents / 100).toFixed(2);
+    for (const ticket of tickets) {
+        const price = (ticket.priceCents / 100).toFixed(2);
 
-    for (const seat of seats) {
         await database.query(
             `INSERT INTO reservations (
-                order_id, screening_id, seat_row, seat_number, status_id, price
+                order_id,
+                screening_id,
+                seat_row,
+                seat_number,
+                status_id,
+                price,
+                ticket_type,
+                discount_type
              ) VALUES (
                 $1, $2, $3, $4,
-                (SELECT id FROM reservation_statuses WHERE name = 'held'), $5
+                (SELECT id FROM reservation_statuses WHERE name = 'held'),
+                $5, $6, $7
              )`,
-            [bookingId, screeningId, seat.row, seat.number, price]
+            [
+                bookingId,
+                screeningId,
+                ticket.row,
+                ticket.number,
+                price,
+                ticket.ticketType,
+                ticket.discountType
+            ]
         );
     }
 }

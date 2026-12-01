@@ -107,3 +107,41 @@ export async function listBookingSeats(bookingId, database = pool) {
         releasedAt: row.released_at
     }));
 }
+
+export async function lockBookingCustomer(userId, database = pool) {
+    const result = await database.query(
+        `SELECT id
+         FROM users
+         WHERE id = $1
+         FOR UPDATE`,
+        [userId]
+    );
+
+    return result.rowCount === 1;
+}
+
+export async function countCustomerCommittedTickets(
+    userId,
+    now,
+    database = pool
+) {
+    const result = await database.query(
+        `SELECT COUNT(r.id)::INTEGER AS ticket_count
+         FROM orders o
+         JOIN order_statuses os ON os.id = o.status_id
+         JOIN reservations r ON r.order_id = o.id
+         WHERE o.user_id = $1
+           AND r.released_at IS NULL
+           AND (
+               os.name = 'paid'
+               OR os.name = 'pending_payment'
+               OR (
+                   os.name = 'held'
+                   AND o.hold_expires_at > $2
+               )
+           )`,
+        [userId, now]
+    );
+
+    return result.rows[0].ticket_count;
+}

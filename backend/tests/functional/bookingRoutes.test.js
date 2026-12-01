@@ -171,4 +171,42 @@ describe("Public booking API", () => {
 
         expect(getSeats).not.toHaveBeenCalled();
     });
+
+    test("uses the authenticated customer instead of submitted identity fields", async () => {
+        const customer = {
+            id: 12,
+            email: "registered@example.com"
+        };
+
+        const resolveCustomer = jest.fn(async () => customer);
+
+        const createBooking = jest.fn(async () => CREATED_BOOKING);
+
+        await request(createTestApp({
+            createBooking,
+            resolveCustomer
+        }))
+            .post("/api/bookings")
+            .send({
+                screeningId: 7,
+                email: "attacker@example.com",
+                userId: 999,
+                previousPaidTicketCount: 9,
+                seats: [
+                    { row: 3, number: 25 }
+                ]
+            })
+            .expect(201);
+
+        expect(resolveCustomer).toHaveBeenCalledTimes(1);
+
+        expect(createBooking).toHaveBeenCalledWith(
+            expect.objectContaining({
+                userId: 999
+            }),
+            {
+                customer
+            }
+        );
+    });
 });

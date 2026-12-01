@@ -81,3 +81,62 @@ export async function analyzeScreeningSeats(details, options = {}) {
 
     return result;
 }
+
+export async function quoteBookingPrices(details, options = {}) {
+    const result = await callBookingRule(
+        "/internal/bookings/pricing/quote",
+        details,
+        options
+    );
+
+    if (
+        result.currency !== "eur" ||
+        !Array.isArray(result.tickets) ||
+        result.tickets.length !== details.seats.length ||
+        !Number.isSafeInteger(result.amountCents) ||
+        result.amountCents < 1
+    ) {
+        throw new BookingRulesClientError(
+            502,
+            "INVALID_PRICING_RESPONSE",
+            "The booking service returned invalid pricing."
+        );
+    }
+
+    let total = 0;
+
+    for (let index = 0; index < result.tickets.length; index++) {
+        const ticket = result.tickets[index];
+        const requested = details.seats[index];
+
+        if (
+            ticket.row !== requested.row ||
+            ticket.number !== requested.number ||
+            ticket.ticketType !== (requested.ticketType ?? "adult") ||
+            !["adult", "child"].includes(ticket.ticketType) ||
+            ![null, "child", "loyalty"].includes(ticket.discountType) ||
+            (ticket.discountType === "child" && ticket.ticketType !== "child") ||
+            (ticket.discountType === "loyalty" && ticket.ticketType !== "adult") ||
+            !Number.isSafeInteger(ticket.priceCents) ||
+            ticket.priceCents < 1
+        ) {
+            throw new BookingRulesClientError(
+                502,
+                "INVALID_PRICING_RESPONSE",
+                "The booking service returned invalid ticket prices."
+            );
+        }
+
+        total += ticket.priceCents;
+    }
+
+    if (total !== result.amountCents) {
+        throw new BookingRulesClientError(
+            502,
+            "INVALID_PRICING_RESPONSE",
+            "The booking total does not match the ticket prices."
+        );
+    }
+
+    return result;
+}

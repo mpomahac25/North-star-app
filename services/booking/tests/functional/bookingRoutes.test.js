@@ -311,4 +311,51 @@ describe("Booking validation API", () => {
 
         expect(response.body.error.code).toBe("INVALID_TICKET_COUNT");
     });
+
+    test("calculates ticket prices through the internal API", async () => {
+        const response = await request(createTestApp())
+            .post("/internal/bookings/pricing/quote")
+            .send({
+                unitPriceCents: 1495,
+                isRegistered: true,
+                previousPaidTicketCount: 9,
+                seats: [
+                    {
+                        row: 3,
+                        number: 25,
+                        ticketType: "adult"
+                    },
+                    {
+                        row: 3,
+                        number: 26,
+                        ticketType: "child"
+                    }
+                ]
+            })
+            .expect(200);
+
+        expect(response.body).toMatchObject({
+            valid: true,
+            unitPriceCents: 1495,
+            amountCents: 1496,
+            currency: "eur"
+        });
+
+        expect(response.body.tickets).toEqual([
+            {
+                row: 3,
+                number: 25,
+                ticketType: "adult",
+                discountType: "loyalty",
+                priceCents: 748
+            },
+            {
+                row: 3,
+                number: 26,
+                ticketType: "child",
+                discountType: "child",
+                priceCents: 748
+            }
+        ]);
+    });
 });

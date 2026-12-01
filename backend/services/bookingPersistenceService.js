@@ -4,7 +4,9 @@ import {
     findBookingById,
     findBookingByIdForUpdate,
     findScreeningForBookingForUpdate,
-    listOccupiedSeatsForScreening
+    listOccupiedSeatsForScreening,
+    lockBookingCustomer,
+    countCustomerCommittedTickets
 } from "../dao/booking/bookingReadDao.js";
 
 import {
@@ -14,6 +16,10 @@ import {
     insertBookingSeats,
     startBookingCheckout
 } from "../dao/booking/bookingWriteDao.js";
+
+import {
+    quoteBookingPrices
+} from "./bookingRulesClient.js";
 
 const HOLD_DURATION_MS = 15 * 60 * 1000;
 const PAYMENT_DURATION_MS = 10 * 60 * 1000;
@@ -26,7 +32,12 @@ export class BookingPersistenceError extends Error {
     }
 }
 
-function validateBookingInput({ screeningId, email, seats }) {
+function validateBookingInput({
+    screeningId,
+    email,
+    seats,
+    userId = null
+}) {
     if (!Number.isSafeInteger(screeningId) || screeningId < 1 || screeningId > 2147483647) {
         throw new BookingPersistenceError(400, "INVALID_SCREENING_ID", "A valid screening ID is required.");
     }
@@ -82,6 +93,9 @@ export async function createHeldBooking(booking, {
     findScreening = findScreeningForBookingForUpdate,
     expireHolds = expireHeldBookingsForScreening,
     listOccupiedSeats = listOccupiedSeatsForScreening,
+    lockCustomer = lockBookingCustomer,
+    countCustomerTickets = countCustomerCommittedTickets,
+    quote = quoteBookingPrices,
     createOrder = insertHeldBooking,
     createSeats = insertBookingSeats,
     now = Date.now
@@ -157,10 +171,47 @@ export async function createHeldBooking(booking, {
             throw new BookingPersistenceError(409, "INVALID_SCREENING_PRICE", "The screening does not have a valid ticket price.");
         }
 
-        const amountCents = screening.priceCents * booking.seats.length;
+        let previousTicketCount = 0;
 
-        if (!Number.isSafeInteger(amountCents) || amountCents < 50) {
-            throw new BookingPersistenceError(409, "INVALID_BOOKING_AMOUNT", "The booking amount is not valid for Checkout.");
+        if (booking.userId != null) {
+            const customerExists = await lockCustomer(
+                booking.userId,
+                client
+            );
+
+            if (!customerExists) {
+                throw new BookingPersistenceError(
+                    401,
+                    "INVALID_CUSTOMER",
+                    "The customer account is no longer available."
+                );
+            }
+
+            previousTicketCount = await countCustomerTickets(
+                booking.userId,
+                currentTime,
+                client
+            );
+        }
+
+        const pricing = await quote({
+            unitPriceCents: screening.priceCents,
+            seats: booking.seats,
+            isRegistered: booking.userId != null,
+            previousPaidTicketCount: previousTicketCount
+        });
+
+        const amountCents = pricing.amountCents;
+
+        if (
+            !Number.isSafeInteger(amountCents) ||
+            amountCents < 50
+        ) {
+            throw new BookingPersistenceError(
+                409,
+                "INVALID_BOOKING_AMOUNT",
+                "The booking amount is not valid for Checkout."
+            );
         }
 
         const holdExpiresAt = new Date(currentTime.getTime() + HOLD_DURATION_MS);
@@ -176,8 +227,7 @@ export async function createHeldBooking(booking, {
         await createSeats({
             bookingId,
             screeningId: booking.screeningId,
-            seats: booking.seats,
-            unitPriceCents: screening.priceCents
+            tickets: pricing.tickets
         }, client);
 
         return {
@@ -185,6 +235,7 @@ export async function createHeldBooking(booking, {
             screeningId: booking.screeningId,
             email: booking.email.trim(),
             seats: booking.seats,
+            tickets: pricing.tickets,
             amountCents,
             currency: "eur",
             status: "held",

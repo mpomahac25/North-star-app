@@ -26,8 +26,23 @@ function createDependencies(overrides = {}) {
         listOccupiedSeats: jest.fn(async () => []),
         createOrder: jest.fn(async () => 123),
         createSeats: jest.fn(async () => undefined),
+        lockCustomer: jest.fn(async () => true),
+        countCustomerTickets: jest.fn(async () => 0),
+
+        quote: jest.fn(async ({ unitPriceCents, seats }) => ({
+            valid: true,
+            currency: "eur",
+            amountCents: unitPriceCents * seats.length,
+            tickets: seats.map(seat => ({
+                row: seat.row,
+                number: seat.number,
+                ticketType: seat.ticketType ?? "adult",
+                discountType: null,
+                priceCents: unitPriceCents
+            }))
+        })),
         now: () => NOW,
-        ...overrides
+        ...overrides,
     };
 }
 
@@ -67,6 +82,12 @@ describe("Persistent booking creation", () => {
             screeningId: 7,
             email: "guest@example.com",
             seats: BOOKING.seats,
+            tickets: BOOKING.seats.map(seat => ({
+                ...seat,
+                ticketType: "adult",
+                discountType: null,
+                priceCents: 1250
+            })),
             amountCents: 2500,
             currency: "eur",
             status: "held",
@@ -160,6 +181,90 @@ describe("Persistent booking creation", () => {
         expect(
             dependencies.createOrder
         ).not.toHaveBeenCalled();
+    });
+
+    test("persists authoritative discounted prices for a registered customer", async () => {
+        const dependencies = createDependencies({
+            countCustomerTickets: jest.fn(async () => 9),
+
+            quote: jest.fn(async () => ({
+                valid: true,
+                currency: "eur",
+                amountCents: 1875,
+                tickets: [
+                    {
+                        row: 3,
+                        number: 25,
+                        ticketType: "child",
+                        discountType: "child",
+                        priceCents: 625
+                    },
+                    {
+                        row: 3,
+                        number: 26,
+                        ticketType: "adult",
+                        discountType: null,
+                        priceCents: 1250
+                    }
+                ]
+            }))
+        });
+
+        const booking = {
+            ...BOOKING,
+            userId: 12,
+            seats: [
+                {
+                    row: 3,
+                    number: 25,
+                    ticketType: "child"
+                },
+                {
+                    row: 3,
+                    number: 26,
+                    ticketType: "adult"
+                }
+            ]
+        };
+
+        const result = await createHeldBooking(
+            booking,
+            dependencies
+        );
+
+        expect(dependencies.lockCustomer)
+            .toHaveBeenCalledWith(12, expect.anything());
+
+        expect(dependencies.countCustomerTickets)
+            .toHaveBeenCalledWith(
+                12,
+                expect.any(Date),
+                expect.anything()
+            );
+
+        expect(dependencies.quote).toHaveBeenCalledWith({
+            unitPriceCents: 1250,
+            seats: booking.seats,
+            isRegistered: true,
+            previousPaidTicketCount: 9
+        });
+
+        expect(result.amountCents).toBe(1875);
+
+        expect(dependencies.createOrder).toHaveBeenCalledWith(
+            expect.objectContaining({
+                userId: 12,
+                amountCents: 1875
+            }),
+            expect.anything()
+        );
+
+        expect(dependencies.createSeats).toHaveBeenCalledWith(
+            expect.objectContaining({
+                tickets: result.tickets
+            }),
+            expect.anything()
+        );
     });
 });
 

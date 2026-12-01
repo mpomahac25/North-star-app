@@ -32,6 +32,21 @@ let schemaCreated = false;
 
 const transaction = operation => withBookingTransaction(operation, databasePool);
 
+async function testPricing({ unitPriceCents, seats }) {
+    return {
+        valid: true,
+        currency: "eur",
+        amountCents: unitPriceCents * seats.length,
+        tickets: seats.map(seat => ({
+            row: seat.row,
+            number: seat.number,
+            ticketType: seat.ticketType ?? "adult",
+            discountType: null,
+            priceCents: unitPriceCents
+        }))
+    };
+}
+
 async function seedScreening() {
     const movie = await databasePool.query(
         "INSERT INTO movies (title, duration_minutes) VALUES ($1, 120) RETURNING id",
@@ -59,6 +74,7 @@ async function seedScreening() {
 function createBooking(screeningId, email, seats = [{ row: 3, number: 25 }], now = Date.now()) {
     return createHeldBooking({ screeningId, email, seats }, {
         transaction,
+        quote: testPricing,
         now: () => now
     });
 }
@@ -80,7 +96,8 @@ describe("Persistent booking lifecycle with PostgreSQL", () => {
             "V001__initial_schema.sql",
             "V002__payment.sql",
             "V010__booking_persistence.sql",
-            "V011__wheelchair_spaces.sql"
+            "V011__wheelchair_spaces.sql",
+            "V012__ticket_pricing.sql"
         ]) {
             const sql = await readFile(
                 new URL(`../../../db/migrations/${migrationName}`, import.meta.url),
@@ -192,6 +209,7 @@ describe("Persistent booking lifecycle with PostgreSQL", () => {
             seats: [{ row: 3, number: 25 }]
         }, {
             transaction,
+            quote: testPricing,
             createSeats: async (details, client) => {
                 await insertBookingSeats(details, client);
                 throw new Error("Simulated post-insert failure");
@@ -277,5 +295,87 @@ describe("Persistent booking lifecycle with PostgreSQL", () => {
         expect(expiration.seatsReleased).toBe(1);
         expect(await listOccupiedSeatsForScreening(screeningId, databasePool))
             .toEqual([]);
+    });
+
+    test("persists individual discounted prices and their metadata", async () => {
+        const screeningId = await seedScreening();
+
+        const booking = await createHeldBooking({
+            screeningId,
+            email: `${randomUUID()}@example.test`,
+            seats: [
+                {
+                    row: 3,
+                    number: 25,
+                    ticketType: "adult"
+                },
+                {
+                    row: 3,
+                    number: 26,
+                    ticketType: "child"
+                }
+            ]
+        }, {
+            transaction,
+
+            quote: async () => ({
+                valid: true,
+                currency: "eur",
+                amountCents: 1875,
+                tickets: [
+                    {
+                        row: 3,
+                        number: 25,
+                        ticketType: "adult",
+                        discountType: null,
+                        priceCents: 1250
+                    },
+                    {
+                        row: 3,
+                        number: 26,
+                        ticketType: "child",
+                        discountType: "child",
+                        priceCents: 625
+                    }
+                ]
+            })
+        });
+
+        const result = await databasePool.query(
+            `SELECT
+            seat_number,
+            price,
+            ticket_type,
+            discount_type
+         FROM reservations
+         WHERE order_id = $1
+         ORDER BY seat_number`,
+            [booking.bookingId]
+        );
+
+        expect(result.rows).toHaveLength(2);
+
+        expect(result.rows[0]).toMatchObject({
+            seat_number: 25,
+            ticket_type: "adult",
+            discount_type: null
+        });
+
+        expect(Number(result.rows[0].price)).toBe(12.50);
+
+        expect(result.rows[1]).toMatchObject({
+            seat_number: 26,
+            ticket_type: "child",
+            discount_type: "child"
+        });
+
+        expect(Number(result.rows[1].price)).toBe(6.25);
+
+        const order = await findBookingById(
+            booking.bookingId,
+            databasePool
+        );
+
+        expect(order.amountCents).toBe(1875);
     });
 });
