@@ -8,62 +8,77 @@ import {
   Ticket,
   Trash2,
 } from "lucide-react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
+import {
+  loadCartItems,
+  normalizeCartItem,
+  saveCartItems,
+} from "../utils/cartStorage";
 import "./CartPage.css";
 
-const INITIAL_CART_ITEMS = [
-  {
-    id: "shang-chi",
-    movieId: 1,
-    title: "Shang-Chi",
-    poster:
-      "https://m.media-amazon.com/images/M/MV5BNTliYjlkNDQtMjFlNS00NjgzLWFmMWEtYmM2Mzc2Zjg3ZjEyXkEyXkFqcGdeQXVyMTkxNjUyNQ@@._V1_SX300.jpg",
-    cinema: "Oulu Cinema",
-    date: "09 Dec 2026",
-    time: "19:00",
-    seats: ["M6", "N6"],
-    price: 47.99,
-  },
-  {
-    id: "black-panther",
-    movieId: 2,
-    title: "Black Panther",
-    poster:
-      "https://m.media-amazon.com/images/M/MV5BMTg1MTY2MjYzNV5BMl5BanBnXkFtZTgwMTc4NTMwNDI@._V1_SX300.jpg",
-    cinema: "Oulu Cinema",
-    date: "09 Dec 2026",
-    time: "19:00",
-    seats: ["P7", "P8"],
-    price: 47.99,
-  },
-];
-
-const SERVICE_FEE = 0.99;
+const SERVICE_FEE_CENTS = 99;
 const euro = new Intl.NumberFormat("fi-FI", {
   style: "currency",
   currency: "EUR",
 });
 
+function formatCurrency(cents) {
+  return euro.format(cents / 100);
+}
+
+function formatSeats(seats) {
+  const groupedSeats = new Map();
+  for (const seat of seats) {
+    const rowSeats = groupedSeats.get(seat.row) || [];
+    rowSeats.push(seat.number);
+    groupedSeats.set(seat.row, rowSeats);
+  }
+
+  return [...groupedSeats.entries()]
+    .map(([row, numbers]) => `Row ${row} · Seats ${numbers.join(", ")}`)
+    .join(" · ");
+}
+
 function CartItem({ item, onRemove }) {
   return (
     <article className="cart-item">
-      <img className="cart-item-poster" src={item.poster} alt="" />
+      {item.posterUrl ? (
+        <img
+          className="cart-item-poster"
+          src={item.posterUrl}
+          alt={`${item.movieTitle} poster`}
+        />
+      ) : (
+        <div
+          className="cart-item-poster cart-item-poster-placeholder"
+          aria-hidden="true"
+        />
+      )}
       <div className="cart-item-details">
         <div className="cart-item-heading">
-          <h2>{item.title}</h2>
-          <span className="cart-item-price">{euro.format(item.price)}</span>
+          <h2>{item.movieTitle}</h2>
+          <span className="cart-item-price">
+            {formatCurrency(item.priceCents)}
+          </span>
         </div>
         <p className="cart-item-meta">
           <MapPin aria-hidden="true" size={13} />
-          {item.cinema}
-          <span aria-hidden="true">·</span>
-          {item.date} · {item.time}
+          {item.theatre}
+          {item.showtime && (
+            <>
+              <span aria-hidden="true">·</span>
+              {item.showtime}
+            </>
+          )}
         </p>
         <p className="cart-item-seats">
-          Seats {item.seats.join(", ")} · {item.seats.length} tickets
+          {formatSeats(item.seats)} · {item.seats.length} tickets
         </p>
         <div className="cart-item-actions">
-          <Link className="cart-text-link" to={`/seats/${item.movieId}`}>
+          <Link
+            className="cart-text-link"
+            to={`/seats/${encodeURIComponent(item.movieId)}?screeningId=${encodeURIComponent(item.screeningId)}`}
+          >
             <Pencil aria-hidden="true" size={13} />
             Edit seats
           </Link>
@@ -81,7 +96,7 @@ function CartItem({ item, onRemove }) {
   );
 }
 
-function CheckoutPanel({ total }) {
+function CheckoutPanel({ totalCents }) {
   return (
     <section
       className="cart-panel checkout-panel"
@@ -93,7 +108,7 @@ function CheckoutPanel({ total }) {
       </p>
       <div className="checkout-total">
         <span>Total</span>
-        <strong>{euro.format(total)}</strong>
+        <strong>{formatCurrency(totalCents)}</strong>
       </div>
       <button
         className="checkout-button"
@@ -112,18 +127,38 @@ function CheckoutPanel({ total }) {
 }
 
 export default function CartPage() {
-  const [items, setItems] = useState(INITIAL_CART_ITEMS);
+  const location = useLocation();
+  const [storedCart] = useState(loadCartItems);
+  const [items, setItems] = useState(() => {
+    const routeItems = location.state?.cartItems;
+    if (Array.isArray(routeItems)) {
+      return routeItems.map(normalizeCartItem).filter(Boolean);
+    }
+    return storedCart.items;
+  });
+  const [storageWarning, setStorageWarning] = useState(
+    Boolean(
+      location.state?.cartStorageUnavailable || storedCart.storageUnavailable,
+    ),
+  );
+
   const ticketCount = items.reduce(
     (count, item) => count + item.seats.length,
     0,
   );
-  const subtotal = items.reduce((total, item) => total + item.price, 0);
-  const total = subtotal + (items.length ? SERVICE_FEE : 0);
+  const subtotalCents = items.reduce(
+    (total, item) => total + item.priceCents,
+    0,
+  );
+  const serviceFeeCents = items.length ? SERVICE_FEE_CENTS : 0;
+  const totalCents = subtotalCents + serviceFeeCents;
 
   function removeItem(itemId) {
-    setItems((currentItems) =>
-      currentItems.filter((item) => item.id !== itemId),
-    );
+    const nextItems = items.filter((item) => item.id !== itemId);
+    setItems(nextItems);
+    if (!saveCartItems(nextItems)) {
+      setStorageWarning(true);
+    }
   }
 
   return (
@@ -142,6 +177,13 @@ export default function CartPage() {
         </Link>
       </header>
 
+      {storageWarning && (
+        <p className="cart-storage-warning" role="status">
+          This cart is available only until you leave this page because browser
+          storage is unavailable.
+        </p>
+      )}
+
       {items.length ? (
         <div className="cart-layout">
           <div className="cart-bookings-column">
@@ -159,15 +201,15 @@ export default function CartPage() {
               <dl className="order-summary-lines">
                 <div>
                   <dt>Subtotal</dt>
-                  <dd>{euro.format(subtotal)}</dd>
+                  <dd>{formatCurrency(subtotalCents)}</dd>
                 </div>
                 <div>
                   <dt>Service fee</dt>
-                  <dd>{euro.format(items.length ? SERVICE_FEE : 0)}</dd>
+                  <dd>{formatCurrency(serviceFeeCents)}</dd>
                 </div>
                 <div className="order-total">
                   <dt>Total</dt>
-                  <dd>{euro.format(total)}</dd>
+                  <dd>{formatCurrency(totalCents)}</dd>
                 </div>
               </dl>
             </section>
@@ -178,7 +220,7 @@ export default function CartPage() {
             </p>
           </div>
 
-          <CheckoutPanel total={total} />
+          <CheckoutPanel totalCents={totalCents} />
         </div>
       ) : (
         <section className="cart-empty cart-panel" aria-live="polite">

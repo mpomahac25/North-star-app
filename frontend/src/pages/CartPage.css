@@ -24,6 +24,16 @@
   font-size: 13px;
 }
 
+.cart-storage-warning {
+  margin-bottom: 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--bg-card-border);
+  border-radius: 8px;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
 .cart-explore-link,
 .cart-text-link {
   display: inline-flex;
@@ -71,6 +81,10 @@
   border-radius: 8px;
   background: var(--bg-main);
   object-fit: cover;
+}
+
+.cart-item-poster-placeholder {
+  border: 1px solid var(--bg-card-border);
 }
 
 .cart-item-details {
