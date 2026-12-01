@@ -47,6 +47,9 @@ app.use("/api/auth", createAuthServiceProxy());
 app.use(createPaymentWebhookRouter());
 app.use(express.json());
 
+app.use(createBookingRouter());
+app.use(createPaymentRouter());
+
 app.get("/api/live", (req, res) => {
     res.json({ status: "alive", service: SERVICE_IDENTIFIER });
 });
