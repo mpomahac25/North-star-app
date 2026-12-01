@@ -37,7 +37,9 @@ describe("Payment Checkout API", () => {
 
         expect(response.body).toEqual(SESSION);
         expect(checkout).toHaveBeenCalledTimes(1);
-        expect(checkout).toHaveBeenCalledWith(123);
+        expect(checkout).toHaveBeenCalledWith(123, {
+            customer: null
+        });
     });
 
     test("returns an existing Checkout Session", async () => {
@@ -53,7 +55,9 @@ describe("Payment Checkout API", () => {
 
         expect(response.body).toEqual(SESSION);
         expect(checkout).toHaveBeenCalledTimes(1);
-        expect(checkout).toHaveBeenCalledWith(123);
+        expect(checkout).toHaveBeenCalledWith(123, {
+            customer: null
+        });
     });
 
     test.each([

@@ -266,6 +266,70 @@ describe("Persistent booking creation", () => {
             expect.anything()
         );
     });
+
+    test("allows a registered customer to reserve seats for later payment", async () => {
+        const dependencies = createDependencies();
+
+        const result = await createHeldBooking({
+            ...BOOKING,
+            userId: 12,
+            mode: "pay_later"
+        }, dependencies);
+
+        expect(result.status).toBe("reserved");
+        expect(result.holdExpiresAt).toBeNull();
+
+        expect(result.reservationExpiresAt).toBe(
+            "2026-11-26T16:00:00.000Z"
+        );
+
+        expect(dependencies.createOrder).toHaveBeenCalledWith(
+            expect.objectContaining({
+                status: "reserved",
+                bookingMode: "pay_later",
+                holdExpiresAt: null
+            }),
+            expect.anything()
+        );
+    });
+
+    test("rejects pay-later reservations from guests", async () => {
+        const dependencies = createDependencies();
+
+        await expect(createHeldBooking({
+            ...BOOKING,
+            mode: "pay_later"
+        }, dependencies)).rejects.toMatchObject({
+            status: 403,
+            code: "REGISTRATION_REQUIRED"
+        });
+
+        expect(dependencies.createOrder).not.toHaveBeenCalled();
+    });
+
+    test("requires immediate payment for reservations exceeding six tickets", async () => {
+        const dependencies = createDependencies();
+
+        const seats = Array.from(
+            { length: 7 },
+            (_, index) => ({
+                row: 1,
+                number: index + 2
+            })
+        );
+
+        await expect(createHeldBooking({
+            ...BOOKING,
+            userId: 12,
+            mode: "pay_later",
+            seats
+        }, dependencies)).rejects.toMatchObject({
+            status: 409,
+            code: "IMMEDIATE_PAYMENT_REQUIRED"
+        });
+
+        expect(dependencies.createOrder).not.toHaveBeenCalled();
+    });
 });
 
 describe("Persistent Checkout preparation", () => {
@@ -319,6 +383,66 @@ describe("Persistent Checkout preparation", () => {
         const result = await preparePersistedBookingCheckout(123, dependencies);
         expect(result.paymentExpiresAt).toBe("2026-11-26T12:23:00.000Z");
         expect(result.checkoutAttemptId).toBe(pendingBooking.checkoutAttemptId);
+        expect(dependencies.startCheckout).not.toHaveBeenCalled();
+    });
+
+    test("allows Checkout for an active pay-later reservation", async () => {
+        const booking = {
+            id: 123,
+            screeningId: 7,
+            userId: 12,
+            email: "registered@example.com",
+            bookingMode: "pay_later",
+            status: "reserved",
+            holdExpiresAt: null,
+            paymentExpiresAt: null,
+            checkoutAttemptId: null,
+            amountCents: 2500,
+            currency: "eur"
+        };
+
+        const dependencies = createCheckoutDependencies({
+            findBooking: jest.fn(async () => booking),
+            lockBooking: jest.fn(async () => booking)
+        });
+
+        const result = await preparePersistedBookingCheckout(
+            123,
+            dependencies
+        );
+
+        expect(result.bookingId).toBe(123);
+        expect(dependencies.startCheckout).toHaveBeenCalledTimes(1);
+    });
+
+    test("rejects Checkout after the reservation deadline", async () => {
+        const booking = {
+            id: 123,
+            screeningId: 7,
+            userId: 12,
+            email: "registered@example.com",
+            bookingMode: "pay_later",
+            status: "reserved",
+            holdExpiresAt: null,
+            paymentExpiresAt: null,
+            checkoutAttemptId: null,
+            amountCents: 2500,
+            currency: "eur"
+        };
+
+        const dependencies = createCheckoutDependencies({
+            findBooking: jest.fn(async () => booking),
+            lockBooking: jest.fn(async () => booking),
+            now: () => Date.parse("2026-11-26T16:01:00Z")
+        });
+
+        await expect(
+            preparePersistedBookingCheckout(123, dependencies)
+        ).rejects.toMatchObject({
+            status: 409,
+            code: "RESERVATION_DEADLINE_PASSED"
+        });
+
         expect(dependencies.startCheckout).not.toHaveBeenCalled();
     });
 });

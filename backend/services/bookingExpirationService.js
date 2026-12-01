@@ -7,16 +7,17 @@ export async function runBookingExpirationCycle({
     maxBatches = 10
 } = {}) {
     const currentTime = new Date(now());
-    const totals = { heldExpired: 0, orphanedCheckoutExpired: 0, seatsReleased: 0 };
+    const totals = { heldExpired: 0, reservedExpired: 0, orphanedCheckoutExpired: 0, seatsReleased: 0 };
 
     for (let batch = 0; batch < maxBatches; batch++) {
         const result = await expire({ limit, now: currentTime });
 
         totals.heldExpired += result.heldExpired;
+        totals.reservedExpired += result.reservedExpired;
         totals.orphanedCheckoutExpired += result.orphanedCheckoutExpired;
         totals.seatsReleased += result.seatsReleased;
 
-        if (result.heldExpired + result.orphanedCheckoutExpired < limit) {
+        if (result.heldExpired + result.reservedExpired + result.orphanedCheckoutExpired < limit) {
             break;
         }
     }

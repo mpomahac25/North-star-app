@@ -14,6 +14,7 @@ function mapBooking(row) {
         holdExpiresAt: row.hold_expires_at,
         paymentExpiresAt: row.payment_expires_at,
         checkoutAttemptId: row.checkout_attempt_id,
+        bookingMode: row.booking_mode,
         createdAt: row.created_at,
         updatedAt: row.updated_at,
         paidAt: row.paid_at
@@ -130,6 +131,7 @@ export async function countCustomerCommittedTickets(
          FROM orders o
          JOIN order_statuses os ON os.id = o.status_id
          JOIN reservations r ON r.order_id = o.id
+         LEFT JOIN screenings sc ON sc.id = o.screening_id
          WHERE o.user_id = $1
            AND r.released_at IS NULL
            AND (
@@ -138,6 +140,10 @@ export async function countCustomerCommittedTickets(
                OR (
                    os.name = 'held'
                    AND o.hold_expires_at > $2
+               )
+               OR (
+                   os.name = 'reserved'
+                   AND sc.start_time > $2 + INTERVAL '2 hours'
                )
            )`,
         [userId, now]

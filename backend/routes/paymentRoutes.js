@@ -8,9 +8,18 @@ import {
     PaymentStatusError
 } from "../services/paymentStatusService.js";
 
+import {
+    resolveBookingCustomer
+} from "../services/bookingCustomerService.js";
+
+import {
+    BookingPersistenceError
+} from "../services/bookingPersistenceService.js";
+
 export function createPaymentRouter({
     checkout = createCheckoutSessionForBooking,
-    statusLookup = getCheckoutSessionStatus
+    statusLookup = getCheckoutSessionStatus,
+    resolveCustomer = resolveBookingCustomer
 } = {}) {
     const router = express.Router();
 
@@ -31,11 +40,18 @@ export function createPaymentRouter({
         }
 
         try {
-            const { reused, ...session } = await checkout(bookingId);
+            const customer = await resolveCustomer(req);
+
+            const { reused, ...session } = await checkout(bookingId, {
+                customer
+            });
 
             return res.status(reused ? 200 : 201).json(session);
         } catch (error) {
-            if (error instanceof PaymentPreparationError) {
+            if (
+                error instanceof PaymentPreparationError ||
+                error instanceof BookingPersistenceError
+            ) {
                 return res.status(error.status).json({
                     error: {
                         code: error.code,

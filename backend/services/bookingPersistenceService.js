@@ -24,6 +24,9 @@ import {
 const HOLD_DURATION_MS = 15 * 60 * 1000;
 const PAYMENT_DURATION_MS = 10 * 60 * 1000;
 
+const RESERVATION_CUTOFF_MS = 2 * 60 * 60 * 1000;
+const MAX_PAY_LATER_TICKETS = 6;
+
 export class BookingPersistenceError extends Error {
     constructor(status, code, message) {
         super(message);
@@ -36,7 +39,8 @@ function validateBookingInput({
     screeningId,
     email,
     seats,
-    userId = null
+    userId = null,
+    mode = "checkout"
 }) {
     if (!Number.isSafeInteger(screeningId) || screeningId < 1 || screeningId > 2147483647) {
         throw new BookingPersistenceError(400, "INVALID_SCREENING_ID", "A valid screening ID is required.");
@@ -48,6 +52,10 @@ function validateBookingInput({
 
     if (!Array.isArray(seats) || seats.length === 0) {
         throw new BookingPersistenceError(400, "INVALID_SEATS", "At least one seat must be selected.");
+    }
+
+    if (!["checkout", "pay_later"].includes(mode)) {
+        throw new BookingPersistenceError(400, "INVALID_BOOKING_MODE", "The requested booking mode is invalid.");
     }
 
     const selected = new Set();
@@ -112,6 +120,39 @@ export async function createHeldBooking(booking, {
 
         if (new Date(screening.startTime).getTime() <= currentTime.getTime()) {
             throw new BookingPersistenceError(409, "SCREENING_STARTED", "The screening is no longer available for booking.");
+        }
+
+        const bookingMode = booking.mode ?? "checkout";
+
+        const reservationCutoff = new Date(
+            new Date(screening.startTime).getTime() -
+            RESERVATION_CUTOFF_MS
+        );
+
+        if (bookingMode === "pay_later") {
+            if (booking.userId == null) {
+                throw new BookingPersistenceError(
+                    403,
+                    "REGISTRATION_REQUIRED",
+                    "An account is required to reserve seats and pay later."
+                );
+            }
+
+            if (booking.seats.length > MAX_PAY_LATER_TICKETS) {
+                throw new BookingPersistenceError(
+                    409,
+                    "IMMEDIATE_PAYMENT_REQUIRED",
+                    "Reservations containing more than six tickets require immediate payment."
+                );
+            }
+
+            if (currentTime >= reservationCutoff) {
+                throw new BookingPersistenceError(
+                    409,
+                    "RESERVATION_DEADLINE_PASSED",
+                    "Reservations must be paid at least two hours before the screening."
+                );
+            }
         }
 
         const totalCapacity = screening.capacity + 10;
@@ -214,20 +255,30 @@ export async function createHeldBooking(booking, {
             );
         }
 
-        const holdExpiresAt = new Date(currentTime.getTime() + HOLD_DURATION_MS);
+        const holdExpiresAt = bookingMode === "checkout"
+            ? new Date(currentTime.getTime() + HOLD_DURATION_MS)
+            : null;
+
+        const status = bookingMode === "pay_later"
+            ? "reserved"
+            : "held";
+
         const bookingId = await createOrder({
             screeningId: booking.screeningId,
             email: booking.email.trim(),
             userId: booking.userId ?? null,
             amountCents,
             currency: "eur",
-            holdExpiresAt
+            holdExpiresAt,
+            status,
+            bookingMode
         }, client);
 
         await createSeats({
             bookingId,
             screeningId: booking.screeningId,
-            tickets: pricing.tickets
+            tickets: pricing.tickets,
+            status
         }, client);
 
         return {
@@ -238,8 +289,11 @@ export async function createHeldBooking(booking, {
             tickets: pricing.tickets,
             amountCents,
             currency: "eur",
-            status: "held",
-            holdExpiresAt: holdExpiresAt.toISOString()
+            status,
+            holdExpiresAt: holdExpiresAt?.toISOString() ?? null,
+            ...(bookingMode === "pay_later" && {
+                reservationExpiresAt: reservationCutoff.toISOString()
+            })
         };
     });
 }
@@ -279,6 +333,22 @@ export async function preparePersistedBookingCheckout(bookingId, {
             throw new BookingPersistenceError(404, "BOOKING_NOT_FOUND", "The booking was not found.");
         }
 
+        const reservationCutoff =
+            new Date(screening.startTime).getTime() -
+            RESERVATION_CUTOFF_MS;
+
+        if (
+            booking.bookingMode === "pay_later" &&
+            booking.status === "reserved" &&
+            currentTime.getTime() >= reservationCutoff
+        ) {
+            throw new BookingPersistenceError(
+                409,
+                "RESERVATION_DEADLINE_PASSED",
+                "The reservation payment deadline has passed."
+            );
+        }
+
         if (booking.status === "pending_payment" && booking.checkoutAttemptId &&
             new Date(booking.paymentExpiresAt).getTime() > currentTime.getTime()) {
             return {
@@ -291,9 +361,18 @@ export async function preparePersistedBookingCheckout(bookingId, {
             };
         }
 
-        if (booking.status !== "held" ||
-            new Date(booking.holdExpiresAt).getTime() <= currentTime.getTime()) {
-            throw new BookingPersistenceError(409, "BOOKING_NOT_AVAILABLE", "The booking is no longer available for Checkout.");
+        if (
+            !["held", "reserved"].includes(booking.status) ||
+            (
+                booking.status === "held" &&
+                new Date(booking.holdExpiresAt).getTime() <= currentTime.getTime()
+            )
+        ) {
+            throw new BookingPersistenceError(
+                409,
+                "BOOKING_NOT_AVAILABLE",
+                "The booking is no longer available for Checkout."
+            );
         }
 
         const checkoutAttemptId = createId();

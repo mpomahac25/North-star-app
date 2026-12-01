@@ -8,13 +8,14 @@ describe("Booking expiration DAO", () => {
         const database = {
             query: jest.fn(async () => ({ rows: [{
                 held_expired: 3,
+                reserved_expired: 0,
                 checkout_expired: 2,
                 seats_released: 8
             }] }))
         };
 
         const result = await expireInactiveBookings({ limit: 50, now: NOW }, database);
-        expect(result).toEqual({ heldExpired: 3, orphanedCheckoutExpired: 2, seatsReleased: 8 });
+        expect(result).toEqual({ heldExpired: 3, reservedExpired: 0, orphanedCheckoutExpired: 2, seatsReleased: 8 });
         const [sql, values] = database.query.mock.calls[0];
         expect(sql).toContain("FOR UPDATE OF o SKIP LOCKED");
         expect(sql).toContain("NOT EXISTS");

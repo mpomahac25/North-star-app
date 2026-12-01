@@ -34,7 +34,8 @@ export async function prepareBookingForPayment(bookingId, {
     validateCheckout = validateBookingCheckout,
     prepare = preparePersistedBookingCheckout,
     request = fetch,
-    bookingUrl = process.env.BOOKING_URL || 'http://localhost:3002'
+    bookingUrl = process.env.BOOKING_URL || 'http://localhost:3002',
+    customer = null
 } = {}) {
     if (!Number.isSafeInteger(bookingId) || bookingId < 1 || bookingId > 2147483647) {
         throw new PaymentPreparationError(400, 'INVALID_BOOKING_ID', 'A valid booking ID is required.');
@@ -44,6 +45,17 @@ export async function prepareBookingForPayment(bookingId, {
 
     if (!booking) {
         throw new PaymentPreparationError(404, 'BOOKING_NOT_FOUND', 'The booking was not found.');
+    }
+
+    if (
+        booking.userId != null &&
+        booking.userId !== customer?.id
+    ) {
+        throw new PaymentPreparationError(
+            403,
+            'BOOKING_ACCESS_DENIED',
+            'The customer cannot access this booking.'
+        );
     }
 
     try {

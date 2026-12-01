@@ -97,7 +97,8 @@ describe("Persistent booking lifecycle with PostgreSQL", () => {
             "V002__payment.sql",
             "V010__booking_persistence.sql",
             "V011__wheelchair_spaces.sql",
-            "V012__ticket_pricing.sql"
+            "V012__ticket_pricing.sql",
+            "V013__unpaid_reservations.sql"
         ]) {
             const sql = await readFile(
                 new URL(`../../../db/migrations/${migrationName}`, import.meta.url),

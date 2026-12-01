@@ -155,6 +155,10 @@ export function validateCheckoutEligibility({ status, holdExpiresAt, paymentExpi
         return { valid: true };
     }
 
+    if (status === "reserved") {
+        return { valid: true };
+    }
+
     fail(409, "BOOKING_NOT_PAYABLE", "The booking cannot proceed to payment.");
 }
 

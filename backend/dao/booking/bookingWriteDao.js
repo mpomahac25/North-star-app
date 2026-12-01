@@ -16,22 +16,48 @@ export async function withBookingTransaction(operation, database = pool) {
     }
 }
 
-export async function expireHeldBookingsForScreening(screeningId, now, database = pool) {
+export async function expireHeldBookingsForScreening(
+    screeningId,
+    now,
+    database = pool
+) {
     await database.query(
         `WITH expired AS (
             UPDATE orders
-            SET status_id = (SELECT id FROM order_statuses WHERE name = 'expired'),
+            SET status_id = (
+                    SELECT id FROM order_statuses WHERE name = 'expired'
+                ),
                 updated_at = $2
             WHERE screening_id = $1
-              AND status_id = (SELECT id FROM order_statuses WHERE name = 'held')
-              AND hold_expires_at <= $2
+              AND (
+                  (
+                      status_id = (
+                          SELECT id FROM order_statuses WHERE name = 'held'
+                      )
+                      AND hold_expires_at <= $2
+                  )
+                  OR
+                  (
+                      status_id = (
+                          SELECT id FROM order_statuses WHERE name = 'reserved'
+                      )
+                      AND (
+                          SELECT start_time
+                          FROM screenings
+                          WHERE id = $1
+                      ) <= $2 + INTERVAL '2 hours'
+                  )
+              )
             RETURNING id
          )
          UPDATE reservations r
-         SET status_id = (SELECT id FROM reservation_statuses WHERE name = 'expired'),
+         SET status_id = (
+                 SELECT id FROM reservation_statuses WHERE name = 'expired'
+             ),
              released_at = $2
          FROM expired
-         WHERE r.order_id = expired.id AND r.released_at IS NULL`,
+         WHERE r.order_id = expired.id
+           AND r.released_at IS NULL`,
         [screeningId, now]
     );
 }
@@ -42,19 +68,30 @@ export async function insertHeldBooking({
     email,
     amountCents,
     currency,
-    holdExpiresAt
+    holdExpiresAt,
+    status = "held",
+    bookingMode = "checkout"
 }, database = pool) {
     const result = await database.query(
         `INSERT INTO orders (
             screening_id, user_id, guest_email, status_id,
-            amount_cents, currency, hold_expires_at
+            amount_cents, currency, hold_expires_at, booking_mode
          )
          VALUES (
             $1, $2, $3,
-            (SELECT id FROM order_statuses WHERE name = 'held'),
-            $4, $5, $6
+            (SELECT id FROM order_statuses WHERE name = $7),
+            $4, $5, $6, $8
          ) RETURNING id`,
-        [screeningId, userId, email, amountCents, currency, holdExpiresAt]
+        [
+            screeningId,
+            userId,
+            email,
+            amountCents,
+            currency,
+            holdExpiresAt,
+            status,
+            bookingMode
+        ]
     );
 
     return result.rows[0].id;
@@ -63,7 +100,8 @@ export async function insertHeldBooking({
 export async function insertBookingSeats({
     bookingId,
     screeningId,
-    tickets
+    tickets,
+    status = "held"
 }, database = pool) {
     for (const ticket of tickets) {
         const price = (ticket.priceCents / 100).toFixed(2);
@@ -80,7 +118,7 @@ export async function insertBookingSeats({
                 discount_type
              ) VALUES (
                 $1, $2, $3, $4,
-                (SELECT id FROM reservation_statuses WHERE name = 'held'),
+                (SELECT id FROM reservation_statuses WHERE name = $8),
                 $5, $6, $7
              )`,
             [
@@ -90,7 +128,8 @@ export async function insertBookingSeats({
                 ticket.number,
                 price,
                 ticket.ticketType,
-                ticket.discountType
+                ticket.discountType,
+                status
             ]
         );
     }
@@ -108,7 +147,11 @@ export async function startBookingCheckout({
              payment_expires_at = $3,
              updated_at = NOW()
          WHERE id = $1
-           AND status_id = (SELECT id FROM order_statuses WHERE name = 'held')
+           AND status_id IN (
+               SELECT id
+               FROM order_statuses
+               WHERE name IN ('held', 'reserved')
+           )
            AND checkout_attempt_id IS NULL
          RETURNING id`,
         [bookingId, checkoutAttemptId, paymentExpiresAt]
@@ -173,10 +216,16 @@ export async function expireInactiveBookings({
             SELECT o.id, s.name AS previous_status
             FROM orders o
             JOIN order_statuses s ON s.id = o.status_id
+            LEFT JOIN screenings sc ON sc.id = o.screening_id
             WHERE (
-                s.name = 'held' AND o.hold_expires_at <= $1
+                s.name = 'held'
+                AND o.hold_expires_at <= $1
             ) OR (
-                s.name = 'pending_payment' AND o.payment_expires_at <= $1
+                s.name = 'reserved'
+                AND sc.start_time <= $1 + INTERVAL '2 hours'
+            ) OR (
+                s.name = 'pending_payment'
+                AND o.payment_expires_at <= $1
                 AND NOT EXISTS (
                     SELECT 1 FROM payment_attempts p WHERE p.booking_id = o.id
                 )
@@ -204,6 +253,7 @@ export async function expireInactiveBookings({
         SELECT
             (SELECT COUNT(*)::INTEGER FROM expired WHERE previous_status = 'held') AS held_expired,
             (SELECT COUNT(*)::INTEGER FROM expired WHERE previous_status = 'pending_payment') AS checkout_expired,
+            (SELECT COUNT(*)::INTEGER FROM expired WHERE previous_status = 'reserved') AS reserved_expired,
             (SELECT COUNT(*)::INTEGER FROM released) AS seats_released`,
         [now, limit]
     );
@@ -213,6 +263,7 @@ export async function expireInactiveBookings({
     return {
         heldExpired: Number(row.held_expired),
         orphanedCheckoutExpired: Number(row.checkout_expired),
+        reservedExpired: Number(row.reserved_expired),
         seatsReleased: Number(row.seats_released)
     };
 }

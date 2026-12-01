@@ -51,7 +51,8 @@ export async function createPublicBooking(input, {
         screeningId,
         email,
         userId,
-        seats: input.seats
+        seats: input.seats,
+        mode: input.mode ?? "checkout"
     });
 
     return {
