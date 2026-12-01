@@ -447,4 +447,43 @@ describe("Persistent Checkout preparation", () => {
 
         expect(dependencies.startCheckout).not.toHaveBeenCalled();
     });
+
+    test("preserves a checkout started before the reservation cutoff", async () => {
+        const checkoutAttemptId =
+            "b37ed126-fd9a-430c-b9e1-0c82fc3a976e";
+
+        const booking = {
+            id: 123,
+            screeningId: 7,
+            userId: 12,
+            email: "registered@example.com",
+            bookingMode: "pay_later",
+            status: "pending_payment",
+            amountCents: 2500,
+            currency: "eur",
+            holdExpiresAt: null,
+            paymentExpiresAt: new Date("2026-11-26T16:08:00Z"),
+            checkoutAttemptId
+        };
+
+        const dependencies = createCheckoutDependencies({
+            findBooking: jest.fn(async () => booking),
+            lockBooking: jest.fn(async () => booking),
+            now: () => Date.parse("2026-11-26T16:03:00Z")
+        });
+
+        const result = await preparePersistedBookingCheckout(
+            123,
+            dependencies
+        );
+
+        expect(result).toMatchObject({
+            bookingId: 123,
+            checkoutAttemptId,
+            paymentExpiresAt: "2026-11-26T16:08:00.000Z"
+        });
+
+        expect(dependencies.startCheckout)
+            .not.toHaveBeenCalled();
+    });
 });

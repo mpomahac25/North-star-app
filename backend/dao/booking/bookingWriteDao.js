@@ -319,3 +319,37 @@ export async function cancelUnpaidBooking(
 
     return true;
 }
+
+export async function replaceBookingSeats({
+    bookingId,
+    screeningId,
+    tickets,
+    status
+}, database = pool) {
+    const result = await database.query(
+        `UPDATE reservations
+         SET status_id = (
+                 SELECT id
+                 FROM reservation_statuses
+                 WHERE name = 'moved'
+             ),
+             released_at = NOW()
+         WHERE order_id = $1
+           AND released_at IS NULL
+         RETURNING id`,
+        [bookingId]
+    );
+
+    if (result.rowCount !== tickets.length) {
+        throw new Error(
+            "The booking's active reservation count changed."
+        );
+    }
+
+    await insertBookingSeats({
+        bookingId,
+        screeningId,
+        tickets,
+        status
+    }, database);
+}

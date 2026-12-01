@@ -19,7 +19,8 @@ import {
 
 import {
     cancelBooking,
-    getCustomerBookings
+    getCustomerBookings,
+    changeBookingSeats
 } from "../services/bookingManagementService.js";
 
 const MAX_TICKET_COUNT = 5010;
@@ -67,7 +68,8 @@ export function createBookingRouter({
     getSeats = getScreeningSeatAnalysis,
     resolveCustomer = resolveBookingCustomer,
     cancel = cancelBooking,
-    getBookings = getCustomerBookings
+    getBookings = getCustomerBookings,
+    changeSeats = changeBookingSeats
 } = {}) {
     const router = express.Router();
 
@@ -230,6 +232,33 @@ export function createBookingRouter({
             return res.json({
                 bookings
             });
+        } catch (error) {
+            return handleError(res, error);
+        }
+    });
+
+    router.put("/api/bookings/:bookingId/seats", async (req, res) => {
+        const bookingId = parseScreeningId(req.params.bookingId);
+
+        if (bookingId === null) {
+            return res.status(400).json({
+                error: {
+                    code: "INVALID_BOOKING_ID",
+                    message: "A valid booking ID is required."
+                }
+            });
+        }
+
+        try {
+            const customer = await resolveCustomer(req);
+
+            const result = await changeSeats(
+                bookingId,
+                req.body?.seats,
+                { customer }
+            );
+
+            return res.json(result);
         } catch (error) {
             return handleError(res, error);
         }

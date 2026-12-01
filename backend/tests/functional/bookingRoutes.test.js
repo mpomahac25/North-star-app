@@ -209,4 +209,58 @@ describe("Public booking API", () => {
             }
         );
     });
+
+    test("allows authenticated customers to request seat changes", async () => {
+        const customer = {
+            id: 12,
+            email: "registered@example.com"
+        };
+
+        const changeSeats = jest.fn(async () => ({
+            bookingId: 123,
+            status: "reserved",
+            amountCents: 1250,
+            currency: "eur",
+            seats: [
+                {
+                    reservationId: 503,
+                    row: 4,
+                    number: 35,
+                    ticketType: "adult",
+                    discountType: null,
+                    priceCents: 1250
+                }
+            ]
+        }));
+
+        const selectedSeats = [
+            {
+                reservationId: 501,
+                row: 4,
+                number: 35
+            }
+        ];
+
+        const response = await request(
+            createTestApp({
+                resolveCustomer: jest.fn(async () => customer),
+                changeSeats
+            })
+        )
+            .put("/api/bookings/123/seats")
+            .send({ seats: selectedSeats })
+            .expect(200);
+
+        expect(changeSeats).toHaveBeenCalledWith(
+            123,
+            selectedSeats,
+            { customer }
+        );
+
+        expect(response.body.seats[0]).toMatchObject({
+            row: 4,
+            number: 35,
+            priceCents: 1250
+        });
+    });
 });

@@ -91,8 +91,15 @@ export async function listOccupiedSeatsForScreening(screeningId, database = pool
 
 export async function listBookingSeats(bookingId, database = pool) {
     const result = await database.query(
-        `SELECT r.id, r.seat_row, r.seat_number, r.price, r.released_at,
-                s.name AS status
+        `SELECT
+            r.id,
+            r.seat_row,
+            r.seat_number,
+            r.price,
+            r.ticket_type,
+            r.discount_type,
+            r.released_at,
+            s.name AS status
          FROM reservations r
          JOIN reservation_statuses s ON s.id = r.status_id
          WHERE r.order_id = $1
@@ -104,6 +111,8 @@ export async function listBookingSeats(bookingId, database = pool) {
         id: row.id,
         row: row.seat_row,
         number: row.seat_number,
+        ticketType: row.ticket_type,
+        discountType: row.discount_type,
         priceCents: Math.round(Number(row.price) * 100),
         status: row.status,
         releasedAt: row.released_at
@@ -211,6 +220,7 @@ export async function listCustomerBookings(
 
     const seatResult = await database.query(
         `SELECT
+            r.id,
             r.order_id,
             r.seat_row,
             r.seat_number,
@@ -222,6 +232,7 @@ export async function listCustomerBookings(
          FROM reservations r
          JOIN reservation_statuses rs ON rs.id = r.status_id
          WHERE r.order_id = ANY($1::INTEGER[])
+           AND rs.name <> 'moved'
          ORDER BY r.order_id, r.seat_row, r.seat_number`,
         [bookingIds]
     );
@@ -232,6 +243,7 @@ export async function listCustomerBookings(
 
     for (const row of seatResult.rows) {
         byId.get(row.order_id).tickets.push({
+            reservationId: row.id,
             row: row.seat_row,
             number: row.seat_number,
             ticketType: row.ticket_type,

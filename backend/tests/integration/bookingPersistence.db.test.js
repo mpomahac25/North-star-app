@@ -8,7 +8,8 @@ import {
     withBookingTransaction,
     insertBookingSeats,
     updateBookingPaymentResult,
-    expireInactiveBookings
+    expireInactiveBookings,
+    replaceBookingSeats
 } from "../../dao/booking/bookingWriteDao.js";
 import {
     createHeldBooking,
@@ -99,7 +100,8 @@ describe("Persistent booking lifecycle with PostgreSQL", () => {
             "V011__wheelchair_spaces.sql",
             "V012__ticket_pricing.sql",
             "V013__unpaid_reservations.sql",
-            "V014__guest_booking_access.sql"
+            "V014__guest_booking_access.sql",
+            "V015__reservation_seat_changes.sql"
         ]) {
             const sql = await readFile(
                 new URL(`../../../db/migrations/${migrationName}`, import.meta.url),
@@ -379,5 +381,90 @@ describe("Persistent booking lifecycle with PostgreSQL", () => {
         );
 
         expect(order.amountCents).toBe(1875);
+    });
+
+    test("seat replacement releases old seats and preserves ticket prices", async () => {
+        const screeningId = await seedScreening();
+
+        const booking = await createBooking(
+            screeningId,
+            `${randomUUID()}@example.test`,
+            [
+                { row: 3, number: 25 },
+                { row: 3, number: 26 }
+            ]
+        );
+
+        const originalSeats = await listBookingSeats(
+            booking.bookingId,
+            databasePool
+        );
+
+        await transaction(client => replaceBookingSeats({
+            bookingId: booking.bookingId,
+            screeningId,
+            status: "held",
+            tickets: [
+                {
+                    row: 4,
+                    number: 35,
+                    ticketType: originalSeats[0].ticketType,
+                    discountType: originalSeats[0].discountType,
+                    priceCents: originalSeats[0].priceCents
+                },
+                {
+                    row: 4,
+                    number: 36,
+                    ticketType: originalSeats[1].ticketType,
+                    discountType: originalSeats[1].discountType,
+                    priceCents: originalSeats[1].priceCents
+                }
+            ]
+        }, client));
+
+        const allSeats = await listBookingSeats(
+            booking.bookingId,
+            databasePool
+        );
+
+        const active = allSeats.filter(
+            seat => seat.releasedAt === null
+        );
+
+        const moved = allSeats.filter(
+            seat => seat.status === "moved"
+        );
+
+        expect(active).toHaveLength(2);
+        expect(moved).toHaveLength(2);
+
+        expect(active.map(seat => [seat.row, seat.number]))
+            .toEqual([
+                [4, 35],
+                [4, 36]
+            ]);
+
+        expect(active.map(seat => seat.priceCents))
+            .toEqual(
+                originalSeats.map(seat => seat.priceCents)
+            );
+
+        const occupied = await listOccupiedSeatsForScreening(
+            screeningId,
+            databasePool
+        );
+
+        expect(occupied).toEqual([
+            { row: 4, number: 35 },
+            { row: 4, number: 36 }
+        ]);
+
+        const persistedBooking = await findBookingById(
+            booking.bookingId,
+            databasePool
+        );
+
+        expect(persistedBooking.amountCents)
+            .toBe(booking.amountCents);
     });
 });
