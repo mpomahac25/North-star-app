@@ -57,3 +57,27 @@ export function validateBookingCheckout(details, options = {}) {
 export function validateBookingPaymentResult(details, options = {}) {
     return callBookingRule("/internal/bookings/payment-result/validate", details, options);
 }
+
+export async function analyzeScreeningSeats(details, options = {}) {
+    const result = await callBookingRule(
+        "/internal/bookings/seating/analyze",
+        details,
+        options
+    );
+
+    if (
+        !Array.isArray(result.seatRows) ||
+        !Array.isArray(result.wheelchairSpaces) ||
+        !Array.isArray(result.suggestedSeats) ||
+        !Array.isArray(result.newIsolatedSeats) ||
+        typeof result.hasIsolatedSeatWarning !== "boolean"
+    ) {
+        throw new BookingRulesClientError(
+            502,
+            "INVALID_BOOKING_RESPONSE",
+            "The booking service returned invalid seating analysis."
+        );
+    }
+
+    return result;
+}

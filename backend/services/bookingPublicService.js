@@ -14,7 +14,10 @@ import {
     createHeldBooking
 } from "./bookingPersistenceService.js";
 
-import { validateBookingRequest } from "./bookingRulesClient.js";
+import {
+    validateBookingRequest,
+    analyzeScreeningSeats
+} from "./bookingRulesClient.js";
 
 export async function createPublicBooking(input, {
     findScreening = findScreeningForBooking,
@@ -96,4 +99,32 @@ export async function getScreeningSeatAvailability(screeningId, {
             ]
         };
     });
+}
+
+export async function getScreeningSeatAnalysis(
+    screeningId,
+    {
+        ticketCount = 1,
+        selectedSeats = [],
+        getAvailability = getScreeningSeatAvailability,
+        analyze = analyzeScreeningSeats
+    } = {}
+) {
+    const availability = await getAvailability(screeningId);
+
+    const analysis = await analyze({
+        capacity: availability.capacity,
+        occupiedSeats: availability.occupiedSeats,
+        selectedSeats,
+        ticketCount
+    });
+
+    return {
+        ...availability,
+        seatRows: analysis.seatRows,
+        wheelchairSpaces: analysis.wheelchairSpaces,
+        suggestedSeats: analysis.suggestedSeats,
+        newIsolatedSeats: analysis.newIsolatedSeats,
+        hasIsolatedSeatWarning: analysis.hasIsolatedSeatWarning
+    };
 }

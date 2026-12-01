@@ -2,58 +2,179 @@ import express from "express";
 
 import {
     createPublicBooking,
-    getScreeningSeatAvailability
+    getScreeningSeatAnalysis
 } from "../services/bookingPublicService.js";
 
-import { BookingPersistenceError } from "../services/bookingPersistenceService.js";
-import { BookingRulesClientError } from "../services/bookingRulesClient.js";
+import {
+    BookingPersistenceError
+} from "../services/bookingPersistenceService.js";
+
+import {
+    BookingRulesClientError
+} from "../services/bookingRulesClient.js";
+
+const MAX_TICKET_COUNT = 5010;
+
+function parseScreeningId(rawId) {
+    const screeningId = Number(rawId);
+
+    if (
+        !/^[1-9]\d*$/.test(rawId) ||
+        !Number.isSafeInteger(screeningId) ||
+        screeningId > 2147483647
+    ) {
+        return null;
+    }
+
+    return screeningId;
+}
+
+function parseTicketCount(rawCount) {
+    if (rawCount === undefined) {
+        return 1;
+    }
+
+    if (
+        typeof rawCount !== "string" ||
+        !/^[1-9]\d*$/.test(rawCount)
+    ) {
+        return null;
+    }
+
+    const count = Number(rawCount);
+
+    if (
+        !Number.isSafeInteger(count) ||
+        count > MAX_TICKET_COUNT
+    ) {
+        return null;
+    }
+
+    return count;
+}
 
 export function createBookingRouter({
     createBooking = createPublicBooking,
-    getSeats = getScreeningSeatAvailability
+    getSeats = getScreeningSeatAnalysis
 } = {}) {
     const router = express.Router();
 
     function handleError(res, error) {
-        if (error instanceof BookingPersistenceError || error instanceof BookingRulesClientError) {
+        if (
+            error instanceof BookingPersistenceError ||
+            error instanceof BookingRulesClientError
+        ) {
             return res.status(error.status).json({
-                error: { code: error.code, message: error.message }
+                error: {
+                    code: error.code,
+                    message: error.message
+                }
             });
         }
 
         console.error("Booking API request failed:", error);
 
         return res.status(500).json({
-            error: { code: "BOOKING_REQUEST_FAILED", message: "The booking request could not be completed." }
+            error: {
+                code: "BOOKING_REQUEST_FAILED",
+                message: "The booking request could not be completed."
+            }
         });
     }
 
+    // Create a persistent booking.
     router.post("/api/bookings", async (req, res) => {
         try {
             const result = await createBooking(req.body);
+
             return res.status(201).json(result);
         } catch (error) {
             return handleError(res, error);
         }
     });
 
+    // Retrieve seat availability, layout and suggestions.
     router.get("/api/screenings/:screeningId/seats", async (req, res) => {
-        const rawId = req.params.screeningId;
-        const screeningId = Number(rawId);
+        const screeningId = parseScreeningId(
+            req.params.screeningId
+        );
 
-        if (!/^[1-9]\d*$/.test(rawId) || !Number.isSafeInteger(screeningId) || screeningId > 2147483647) {
+        if (screeningId === null) {
             return res.status(400).json({
-                error: { code: "INVALID_SCREENING_ID", message: "A valid screening ID is required." }
+                error: {
+                    code: "INVALID_SCREENING_ID",
+                    message: "A valid screening ID is required."
+                }
+            });
+        }
+
+        const ticketCount = parseTicketCount(
+            req.query.ticketCount
+        );
+
+        if (ticketCount === null) {
+            return res.status(400).json({
+                error: {
+                    code: "INVALID_TICKET_COUNT",
+                    message: "A valid ticket count is required."
+                }
             });
         }
 
         try {
-            const result = await getSeats(screeningId);
+            const result = await getSeats(screeningId, {
+                ticketCount
+            });
+
             return res.json(result);
         } catch (error) {
             return handleError(res, error);
         }
     });
+
+    // Analyze a proposed selection without creating a booking.
+    router.post(
+        "/api/screenings/:screeningId/seats/analyze",
+        async (req, res) => {
+            const screeningId = parseScreeningId(
+                req.params.screeningId
+            );
+
+            if (screeningId === null) {
+                return res.status(400).json({
+                    error: {
+                        code: "INVALID_SCREENING_ID",
+                        message: "A valid screening ID is required."
+                    }
+                });
+            }
+
+            if (!Array.isArray(req.body?.selectedSeats)) {
+                return res.status(400).json({
+                    error: {
+                        code: "INVALID_SEATS",
+                        message: "selectedSeats must be an array."
+                    }
+                });
+            }
+
+            const ticketCount =
+                req.body.ticketCount === undefined
+                    ? 1
+                    : req.body.ticketCount;
+
+            try {
+                const result = await getSeats(screeningId, {
+                    selectedSeats: req.body.selectedSeats,
+                    ticketCount
+                });
+
+                return res.json(result);
+            } catch (error) {
+                return handleError(res, error);
+            }
+        }
+    );
 
     return router;
 }

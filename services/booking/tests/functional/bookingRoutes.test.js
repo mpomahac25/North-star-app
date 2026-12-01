@@ -210,4 +210,105 @@ describe("Booking validation API", () => {
             .expect(409);
         expect(response.body.error.code).toBe("INVALID_BOOKING_TRANSITION");
     });
+
+    test("analyzes a screening's seating layout", async () => {
+        const response = await request(createTestApp())
+            .post("/internal/bookings/seating/analyze")
+            .send({
+                capacity: 100,
+                occupiedSeats: [
+                    { row: 5, number: 46 }
+                ],
+                selectedSeats: [
+                    { row: 1, number: 3 }
+                ],
+                ticketCount: 3
+            })
+            .expect(200);
+
+        expect(response.body.valid).toBe(true);
+
+        expect(response.body.seatRows).toHaveLength(10);
+
+        expect(response.body.wheelchairSpaces).toHaveLength(10);
+
+        expect(response.body.newIsolatedSeats).toEqual([
+            { row: 1, number: 2 }
+        ]);
+
+        expect(response.body.hasIsolatedSeatWarning).toBe(true);
+
+        const row5 = response.body.seatRows.find(
+            row => row.rowNumber === 5
+        );
+
+        const occupiedSeat = row5.displaySeats.find(
+            seat => seat.number === 46
+        );
+
+        expect(occupiedSeat.status).toBe("occupied");
+
+        expect(response.body.suggestedSeats).toHaveLength(3);
+
+        expect(response.body.suggestedSeats).not.toContainEqual({
+            row: 5,
+            number: 46
+        });
+    });
+
+    test("supports wheelchair selections in seating analysis", async () => {
+        const response = await request(createTestApp())
+            .post("/internal/bookings/seating/analyze")
+            .send({
+                capacity: 100,
+                occupiedSeats: [
+                    { row: 0, number: 3 }
+                ],
+                selectedSeats: [
+                    { row: 0, number: 1 }
+                ],
+                ticketCount: 1
+            })
+            .expect(200);
+
+        expect(response.body.wheelchairSpaces[0].status)
+            .toBe("selected");
+
+        expect(response.body.wheelchairSpaces[2].status)
+            .toBe("occupied");
+
+        expect(response.body.newIsolatedSeats).toEqual([]);
+    });
+
+    test("rejects selections containing occupied seats", async () => {
+        const response = await request(createTestApp())
+            .post("/internal/bookings/seating/analyze")
+            .send({
+                capacity: 100,
+                occupiedSeats: [
+                    { row: 5, number: 46 }
+                ],
+                selectedSeats: [
+                    { row: 5, number: 46 }
+                ],
+                ticketCount: 1
+            })
+            .expect(409);
+
+        expect(response.body.error.code).toBe("SEAT_UNAVAILABLE");
+    });
+
+    test("rejects invalid ticket counts", async () => {
+        const response = await request(createTestApp())
+            .post("/internal/bookings/seating/analyze")
+            .send({
+                capacity: 100,
+                occupiedSeats: [],
+                selectedSeats: [],
+                ticketCount: 0
+            })
+            .expect(400);
+
+        expect(response.body.error.code).toBe("INVALID_TICKET_COUNT");
+    });
 });

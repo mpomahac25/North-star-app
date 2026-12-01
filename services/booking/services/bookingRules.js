@@ -2,7 +2,11 @@ import {
     MAX_ROOM_CAPACITY,
     WHEELCHAIR_CAPACITY,
     getSeatKey,
-    isValidSeatPosition
+    isValidSeatPosition,
+    generateSeatRows,
+    generateWheelchairSpaces,
+    findNewIsolatedEmptySeats,
+    suggestSeatBlock
 } from "./seatingLayout.js";
 
 export class BookingRuleError extends Error {
@@ -166,4 +170,209 @@ export function validatePaymentTransition({ currentStatus, status } = {}) {
     }
 
     return { valid: true };
+}
+
+export function analyzeSeatMap({
+    capacity,
+    occupiedSeats = [],
+    selectedSeats = [],
+    ticketCount = 1
+} = {}) {
+    if (
+        !Number.isSafeInteger(capacity) ||
+        capacity < 1 ||
+        capacity > MAX_ROOM_CAPACITY
+    ) {
+        fail(
+            400,
+            "INVALID_CAPACITY",
+            "The room capacity is invalid."
+        );
+    }
+
+    const totalCapacity = capacity + WHEELCHAIR_CAPACITY;
+
+    if (
+        !Number.isSafeInteger(ticketCount) ||
+        ticketCount < 1 ||
+        ticketCount > totalCapacity
+    ) {
+        fail(
+            400,
+            "INVALID_TICKET_COUNT",
+            "The requested ticket count is invalid."
+        );
+    }
+
+    if (
+        !Array.isArray(occupiedSeats) ||
+        !Array.isArray(selectedSeats) ||
+        occupiedSeats.length > totalCapacity ||
+        selectedSeats.length > totalCapacity
+    ) {
+        fail(
+            400,
+            "INVALID_SEATS",
+            "The seating data is invalid."
+        );
+    }
+
+    const occupied = new Set();
+
+    for (const seat of occupiedSeats) {
+        if (!isValidSeatPosition(seat, capacity)) {
+            fail(
+                503,
+                "INVALID_OCCUPANCY_DATA",
+                "The stored seating data is inconsistent with the room layout."
+            );
+        }
+
+        occupied.add(getSeatKey(seat.row, seat.number));
+    }
+
+    const selected = new Set();
+
+    for (const seat of selectedSeats) {
+        if (!isValidSeatPosition(seat, capacity)) {
+            fail(
+                400,
+                "INVALID_SEATS",
+                "The selected seat does not exist in this room."
+            );
+        }
+
+        if (seat.row === 1 && seat.number === 1) {
+            fail(
+                409,
+                "SEAT_RESERVED",
+                "Seat #1 is reserved by the cinema."
+            );
+        }
+
+        const key = getSeatKey(seat.row, seat.number);
+
+        if (selected.has(key)) {
+            fail(
+                400,
+                "DUPLICATE_SEATS",
+                "The same seat was selected more than once."
+            );
+        }
+
+        if (occupied.has(key)) {
+            fail(
+                409,
+                "SEAT_UNAVAILABLE",
+                "One or more selected seats are no longer available."
+            );
+        }
+
+        selected.add(key);
+    }
+
+    // Occupied, selected, and owner-reserved seats are unavailable.
+    const unavailable = new Set([
+        ...occupied,
+        ...selected,
+        getSeatKey(1, 1)
+    ]);
+
+    const seatRows = generateSeatRows(capacity).map(row => {
+        const seats = row.displaySeats;
+
+        const isAvailable = index => {
+            if (index < 0 || index >= seats.length) {
+                return false;
+            }
+
+            const seat = seats[index];
+
+            return !unavailable.has(
+                getSeatKey(seat.row, seat.number)
+            );
+        };
+
+        // Would choosing this seat isolate one of its neighbors?
+        const wouldCreateGap = index => {
+            const isolatesLeft =
+                isAvailable(index - 1) &&
+                !isAvailable(index - 2);
+
+            const isolatesRight =
+                isAvailable(index + 1) &&
+                !isAvailable(index + 2);
+
+            return isolatesLeft || isolatesRight;
+        };
+
+        return {
+            rowNumber: row.rowNumber,
+
+            displaySeats: seats.map((seat, index) => {
+                const key = getSeatKey(
+                    seat.row,
+                    seat.number
+                );
+
+                let status;
+
+                if (seat.isOwner) {
+                    status = "owner";
+                } else if (occupied.has(key)) {
+                    status = "occupied";
+                } else if (selected.has(key)) {
+                    status = "selected";
+                } else if (wouldCreateGap(index)) {
+                    status = "isolated-warning";
+                } else {
+                    status = "available";
+                }
+
+                return {
+                    ...seat,
+                    status
+                };
+            })
+        };
+    });
+
+    const wheelchairSpaces = generateWheelchairSpaces().map(
+        space => {
+            const key = getSeatKey(
+                space.row,
+                space.number
+            );
+
+            return {
+                ...space,
+                status: occupied.has(key)
+                    ? "occupied"
+                    : selected.has(key)
+                        ? "selected"
+                        : "available"
+            };
+        }
+    );
+
+    const newIsolatedSeats = findNewIsolatedEmptySeats(
+        capacity,
+        occupiedSeats,
+        selectedSeats
+    );
+
+    const suggestedSeats = suggestSeatBlock(
+        capacity,
+        occupiedSeats,
+        ticketCount
+    );
+
+    return {
+        valid: true,
+        seatRows,
+        wheelchairSpaces,
+        suggestedSeats,
+        newIsolatedSeats,
+        hasIsolatedSeatWarning: newIsolatedSeats.length > 0
+    };
 }

@@ -3,13 +3,15 @@ import {
     BookingRuleError,
     validateBookingCreation,
     validateCheckoutEligibility,
-    validatePaymentTransition
+    validatePaymentTransition,
+    analyzeSeatMap
 } from "../services/bookingRules.js";
 
 export function createBookingRouter({
     validateCreation = validateBookingCreation,
     validateCheckout = validateCheckoutEligibility,
-    validatePayment = validatePaymentTransition
+    validatePayment = validatePaymentTransition,
+    analyzeSeating = analyzeSeatMap
 } = {}) {
     const router = express.Router();
 
@@ -49,6 +51,16 @@ export function createBookingRouter({
     router.post("/internal/bookings/payment-result/validate", (req, res) => {
         try {
             return res.json(validatePayment(req.body));
+        } catch (error) {
+            return handleError(res, error);
+        }
+    });
+
+    router.post("/internal/bookings/seating/analyze", (req, res) => {
+        try {
+            const result = analyzeSeating(req.body);
+
+            return res.json(result);
         } catch (error) {
             return handleError(res, error);
         }

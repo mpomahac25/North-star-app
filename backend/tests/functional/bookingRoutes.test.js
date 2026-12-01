@@ -45,7 +45,9 @@ describe("Public booking API", () => {
             .get("/api/screenings/7/seats")
             .expect(200);
         expect(response.body.occupiedSeats).toEqual([{ row: 3, number: 5 }]);
-        expect(getSeats).toHaveBeenCalledWith(7);
+        expect(getSeats).toHaveBeenCalledWith(7, {
+            ticketCount: 1
+        });
     });
 
     test("rejects invalid screening identifiers", async () => {
@@ -81,5 +83,92 @@ describe("Public booking API", () => {
         } finally {
             consoleSpy.mockRestore();
         }
+    });
+
+    test("passes the requested ticket count to seating analysis", async () => {
+        const getSeats = jest.fn(async () => ({
+            screeningId: 7,
+            capacity: 100,
+            suggestedSeats: [
+                { row: 5, number: 45 },
+                { row: 5, number: 46 },
+                { row: 5, number: 47 }
+            ]
+        }));
+
+        const response = await request(
+            createTestApp({ getSeats })
+        )
+            .get("/api/screenings/7/seats?ticketCount=3")
+            .expect(200);
+
+        expect(getSeats).toHaveBeenCalledWith(7, {
+            ticketCount: 3
+        });
+
+        expect(response.body.suggestedSeats).toHaveLength(3);
+    });
+
+    test("analyzes a proposed selection", async () => {
+        const selectedSeats = [
+            { row: 1, number: 3 }
+        ];
+
+        const getSeats = jest.fn(async () => ({
+            screeningId: 7,
+            capacity: 100,
+            newIsolatedSeats: [
+                { row: 1, number: 2 }
+            ],
+            hasIsolatedSeatWarning: true
+        }));
+
+        const response = await request(
+            createTestApp({ getSeats })
+        )
+            .post("/api/screenings/7/seats/analyze")
+            .send({
+                selectedSeats,
+                ticketCount: 1
+            })
+            .expect(200);
+
+        expect(getSeats).toHaveBeenCalledWith(7, {
+            selectedSeats,
+            ticketCount: 1
+        });
+
+        expect(response.body.hasIsolatedSeatWarning).toBe(true);
+    });
+
+    test("rejects invalid ticket counts before querying seats", async () => {
+        const getSeats = jest.fn();
+
+        const response = await request(
+            createTestApp({ getSeats })
+        )
+            .get("/api/screenings/7/seats?ticketCount=invalid")
+            .expect(400);
+
+        expect(response.body.error.code).toBe(
+            "INVALID_TICKET_COUNT"
+        );
+
+        expect(getSeats).not.toHaveBeenCalled();
+    });
+
+    test("rejects missing selections in analysis requests", async () => {
+        const getSeats = jest.fn();
+
+        const response = await request(
+            createTestApp({ getSeats })
+        )
+            .post("/api/screenings/7/seats/analyze")
+            .send({ ticketCount: 2 })
+            .expect(400);
+
+        expect(response.body.error.code).toBe("INVALID_SEATS");
+
+        expect(getSeats).not.toHaveBeenCalled();
     });
 });
