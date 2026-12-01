@@ -112,9 +112,13 @@ function createDeployment(component) {
     if (component.name === "backend") {
         const movies = components.find((item) => item.name === "movies");
         const login = components.find((item) => item.name === "login");
+        const booking = components.find((item) => item.name === "booking");
+        const payment = components.find((item) => item.name === "payment");
 
         environment.MOVIES_API_URL = `http://movies:${getPort(movies)}`;
         environment.LOGIN_SERVICE_URL = `http://login:${getPort(login)}`;
+        environment.BOOKING_URL = `http://booking:${getPort(booking)}`;
+        environment.PAYMENT_URL = `http://payment:${getPort(payment)}`;
     }
 
     if (component.name === "login") {
@@ -133,6 +137,16 @@ function createDeployment(component) {
         environment.GMAIL_SENDER_NAME = "Rio Theaters";
 
         environment.SESSION_COOKIE_SECURE = "true";
+    }
+
+    if (component.name === "payment") {
+        const publicBaseUrl = "https://rio-theaters.2.rahtiapp.fi";
+
+        environment.STRIPE_SUCCESS_URL =
+            `${publicBaseUrl}/checkout/success?session_id={CHECKOUT_SESSION_ID}`;
+
+        environment.STRIPE_CANCEL_URL =
+            `${publicBaseUrl}/checkout/cancel`;
     }
 
     return {
@@ -234,6 +248,28 @@ function createDeployment(component) {
                                                 secretKeyRef: {
                                                     name: "rio-backend-crypto",
                                                     key: "ENCRYPTION_KEY",
+                                                },
+                                            },
+                                        },
+                                    ]
+                                    : []),
+                                ...(component.name === "payment"
+                                    ? [
+                                        {
+                                            name: "STRIPE_SECRET_KEY",
+                                            valueFrom: {
+                                                secretKeyRef: {
+                                                    name: "rio-stripe",
+                                                    key: "STRIPE_SECRET_KEY",
+                                                },
+                                            },
+                                        },
+                                        {
+                                            name: "STRIPE_WEBHOOK_SECRET",
+                                            valueFrom: {
+                                                secretKeyRef: {
+                                                    name: "rio-stripe",
+                                                    key: "STRIPE_WEBHOOK_SECRET",
                                                 },
                                             },
                                         },
