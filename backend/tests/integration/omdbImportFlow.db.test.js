@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -18,6 +18,9 @@ if (!databaseUrl) {
 const { Pool } = pg;
 
 const schemaName = `omdb_import_test_${randomUUID().replaceAll("-", "")}`;
+
+const adminSessionToken = randomUUID();
+const ADMIN_COOKIE = `rio_session=${adminSessionToken}`;
 
 const adminPool = new Pool({
     connectionString: databaseUrl,
@@ -113,6 +116,43 @@ describe("OMDb import to PostgreSQL API flow", () => {
             client.release();
         }
 
+        // Create an administrator in the isolated test schema.
+        const adminResult = await databasePool.query(
+            `INSERT INTO users (
+                username,
+                email,
+                password_hash,
+                email_verified,
+                is_admin
+            )
+            VALUES ($1, $2, $3, TRUE, TRUE)
+            RETURNING id`,
+            [
+                "omdb_test_admin",
+                "omdb_admin@example.test",
+                "TEST_ONLY_PASSWORD_HASH",
+            ],
+        );
+
+        // Create a valid session using the real authentication schema.
+        const tokenHash = createHash("sha256")
+            .update(adminSessionToken)
+            .digest("hex");
+
+        await databasePool.query(
+            `INSERT INTO auth_sessions (
+                token_hash,
+                user_id,
+                expires_at
+            )
+            VALUES (
+                $1,
+                $2,
+                NOW() + INTERVAL '1 hour'
+            )`,
+            [tokenHash, adminResult.rows[0].id],
+        );
+
         mockMoviesServer = await new Promise((resolve) => {
             const server = moviesApp.listen(0, "127.0.0.1", () => {
                 resolve(server);
@@ -161,9 +201,37 @@ describe("OMDb import to PostgreSQL API flow", () => {
         }
     });
 
+    test("rejects unauthenticated movie imports without contacting the Movies service", async () => {
+        const response = await request(app)
+            .post("/api/admin/movies/import")
+            .send({
+                title: "Unauthorized Movie",
+                year: "2011",
+            });
+
+        expect(response.status).toBe(401);
+
+        expect(response.body.error).toEqual({
+            code: "UNAUTHENTICATED",
+            message: "Authentication required.",
+        });
+
+        expect(serviceCalls).toHaveLength(0);
+
+        const storedMovie = await databasePool.query(
+            `SELECT id
+         FROM movies
+         WHERE title = $1`,
+            ["Unauthorized Movie"],
+        );
+
+        expect(storedMovie.rows).toHaveLength(0);
+    });
+
     test("imports from the movies service, stores in PostgreSQL, and serves the saved row", async () => {
         const imported = await request(app)
-            .post("/api/movies/import")
+            .post("/api/admin/movies/import")
+            .set("Cookie", ADMIN_COOKIE)
             .send({ title: "Drive", year: "2011" });
 
         expect(imported.status).toBe(200);
@@ -260,7 +328,8 @@ describe("OMDb import to PostgreSQL API flow", () => {
         moviesServiceAvailable = false;
 
         const response = await request(app)
-            .post("/api/movies/import")
+            .post("/api/admin/movies/import")
+            .set("Cookie", ADMIN_COOKIE)
             .send({
                 title: "Offline Movie",
                 year: "2030",

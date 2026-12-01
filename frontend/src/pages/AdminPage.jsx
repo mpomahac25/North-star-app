@@ -1,20 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, Search } from "lucide-react";
 import {
+    createAdminRoom,
     createAdminScreening,
+    createAdminTheatre,
+    deleteAdminRoom,
     deleteAdminScreening,
+    deleteAdminTheatre,
     fetchAdminDashboardInitialData,
     importMovieFromOmdb,
+    searchAdminOmdbMovies,
+    updateAdminRoom,
     updateAdminScreening,
+    updateAdminTheatre,
 } from "../api";
+import { formatDate } from "../utils/dateFormat";
 import "./AdminPage.css";
-
-const ROOM_OPTIONS = [
-    { name: "Room 1", capacity: 100 },
-    { name: "Room 2", capacity: 200 },
-];
-
-const LOCATION_OPTIONS = ["Oulu", "Tampere"];
 
 function formatCurrency(amount) {
     return `€${Number(amount).toLocaleString("en-US", {
@@ -24,21 +25,16 @@ function formatCurrency(amount) {
 }
 
 function formatDateLabel(isoDate) {
-    if (isoDate === "2026-11-16") {
-        return "Today";
-    }
+    return formatDate(isoDate) || isoDate;
+}
 
-    const [year, month, day] = isoDate.split("-");
-    const months = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun",
-        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ];
-
-    if (!year || !month || !day) {
-        return isoDate;
-    }
-
-    return `${Number(day)} ${months[Number(month) - 1]} ${year}`;
+function getLocalIsoDate(daysOffset = 0) {
+    const date = new Date();
+    date.setDate(date.getDate() + daysOffset);
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, "0");
+    const day = String(date.getDate()).padStart(2, "0");
+    return `${year}-${month}-${day}`;
 }
 
 function calculateShowtimeSchedule(startTime) {
@@ -66,6 +62,7 @@ function calculateShowtimeSchedule(startTime) {
 export default function AdminPage() {
     const [activeSection, setActiveSection] = useState("sales");
 
+    const [theatres, setTheatres] = useState([]);
     const [libraryMovies, setLibraryMovies] = useState([]);
     const [omdbCatalog, setOmdbCatalog] = useState([]);
     const [salesScreenings, setSalesScreenings] = useState([]);
@@ -82,16 +79,57 @@ export default function AdminPage() {
 
     // Section 2B: Schedule screening form
     const [editingScreeningId, setEditingScreeningId] = useState(null);
+    const [isSubmittingScreening, setIsSubmittingScreening] = useState(false);
     const [selectedMovieId, setSelectedMovieId] = useState(1);
-    const [selectedLocation, setSelectedLocation] = useState("Oulu");
-    const [selectedRoom, setSelectedRoom] = useState("Room 1");
-    const [screeningDate, setScreeningDate] = useState("2026-11-16");
+    const [selectedLocation, setSelectedLocation] = useState("");
+    const [selectedRoomId, setSelectedRoomId] = useState(null);
+    const [screeningDate, setScreeningDate] = useState(() => getLocalIsoDate(0));
     const [screeningStartTime, setScreeningStartTime] = useState("18:00");
-    const [isFirstScreening, setIsFirstScreening] = useState(false);
+
+    // Section 2C: Theatre & Room CRUD
+    const [editingTheatreId, setEditingTheatreId] = useState(null);
+    const [theatreNameInput, setTheatreNameInput] = useState("");
+    const [theatreCityInput, setTheatreCityInput] = useState("");
+    const [theatreAddressInput, setTheatreAddressInput] = useState("");
+    const [isSubmittingTheatre, setIsSubmittingTheatre] = useState(false);
+
+    const [roomDrafts, setRoomDrafts] = useState({});
+    const [editingRoomId, setEditingRoomId] = useState(null);
+    const [submittingRoomTheatreId, setSubmittingRoomTheatreId] = useState(null);
 
     const salesRef = useRef(null);
     const moviesRef = useRef(null);
     const scheduleFormRef = useRef(null);
+
+    const todayIso = getLocalIsoDate(0);
+    const tomorrowIso = getLocalIsoDate(1);
+
+    const syncSelectedLocationAndRoom = (
+        nextTheatres,
+        preferredCity,
+        preferredRoomId = null,
+    ) => {
+        if (!Array.isArray(nextTheatres) || nextTheatres.length === 0) {
+            setSelectedLocation("");
+            setSelectedRoomId(null);
+            return;
+        }
+
+        const city = nextTheatres.some((t) => t.city === preferredCity)
+            ? preferredCity
+            : nextTheatres[0].city;
+
+        const rooms = nextTheatres
+            .filter((t) => t.city === city)
+            .flatMap((t) => t.rooms || []);
+
+        const preferredRoom = rooms.find(
+            (room) => room.id === Number(preferredRoomId),
+        );
+
+        setSelectedLocation(city);
+        setSelectedRoomId(preferredRoom?.id ?? rooms[0]?.id ?? null);
+    };
 
     useEffect(() => {
         let isMounted = true;
@@ -101,6 +139,7 @@ export default function AdminPage() {
                 const data = await fetchAdminDashboardInitialData();
                 if (!isMounted) return;
 
+                setTheatres(data.theatres);
                 setLibraryMovies(data.libraryMovies);
                 setOmdbCatalog(data.omdbCatalog);
                 setSalesScreenings(data.salesScreenings);
@@ -109,6 +148,8 @@ export default function AdminPage() {
                 if (data.libraryMovies.length > 0) {
                     setSelectedMovieId(data.libraryMovies[0].id);
                 }
+
+                syncSelectedLocationAndRoom(data.theatres, "Oulu");
             } finally {
                 if (isMounted) {
                     setIsLoading(false);
@@ -139,6 +180,47 @@ export default function AdminPage() {
         return () => window.removeEventListener("scroll", handleScroll);
     }, []);
 
+    const locationOptions = useMemo(() => {
+        const seen = new Set();
+        const cities = [];
+        for (const t of theatres) {
+            if (t.city && !seen.has(t.city)) {
+                seen.add(t.city);
+                cities.push(t.city);
+            }
+        }
+        return cities;
+    }, [theatres]);
+
+    const availableRoomsForSelectedLocation = useMemo(() => {
+        return theatres
+            .filter((theatre) => theatre.city === selectedLocation)
+            .flatMap((theatre) =>
+                (theatre.rooms || []).map((room) => ({
+                    ...room,
+                    theatreName: theatre.name,
+                })),
+            );
+    }, [theatres, selectedLocation]);
+
+    const handleSelectLocation = (city) => {
+        const matchingRooms = theatres
+            .filter((theatre) => theatre.city === city)
+            .flatMap((theatre) => theatre.rooms || []);
+
+        setSelectedLocation(city);
+
+        setSelectedRoomId((currentRoomId) => {
+            const exists = matchingRooms.some(
+                (room) => room.id === currentRoomId,
+            );
+
+            return exists
+                ? currentRoomId
+                : matchingRooms[0]?.id ?? null;
+        });
+    };
+
     const scrollToSection = (sectionKey) => {
         setActiveSection(sectionKey);
         const targetRef = sectionKey === "sales" ? salesRef : moviesRef;
@@ -158,44 +240,93 @@ export default function AdminPage() {
         const totalRevenue = filteredSales.reduce((sum, s) => sum + s.revenue, 0);
         const totalSeats = filteredSales.reduce((sum, s) => sum + s.seatsSold, 0);
 
-        const ouluRevenue = filteredSales
-            .filter((s) => s.city === "Oulu")
-            .reduce((sum, s) => sum + s.revenue, 0);
-        const tampereRevenue = filteredSales
-            .filter((s) => s.city === "Tampere")
-            .reduce((sum, s) => sum + s.revenue, 0);
+        const breakdownCities =
+            locationOptions.length > 0 ? locationOptions : ["Oulu", "Tampere"];
 
-        const ouluSeats = filteredSales
-            .filter((s) => s.city === "Oulu")
-            .reduce((sum, s) => sum + s.seatsSold, 0);
-        const tampereSeats = filteredSales
-            .filter((s) => s.city === "Tampere")
-            .reduce((sum, s) => sum + s.seatsSold, 0);
+        const byCity = breakdownCities.map((city) => {
+            const citySales = filteredSales.filter((s) => s.city === city);
+            return {
+                city,
+                revenue: citySales.reduce((sum, s) => sum + s.revenue, 0),
+                seats: citySales.reduce((sum, s) => sum + s.seatsSold, 0),
+            };
+        });
 
         return {
             totalRevenue,
             totalSeats,
-            ouluRevenue,
-            tampereRevenue,
-            ouluSeats,
-            tampereSeats,
+            byCity,
         };
-    }, [filteredSales]);
+    }, [filteredSales, locationOptions]);
+
+    const [remoteSearch, setRemoteSearch] = useState({
+        query: "",
+        items: [],
+        loading: false,
+    });
+
+    const cleanedOmdbQuery = omdbQuery.trim();
+
+    const hasLocalOmdbMatch = useMemo(() => {
+        if (!cleanedOmdbQuery) return false;
+        const lower = cleanedOmdbQuery.toLowerCase();
+        return omdbCatalog.some(
+            (movie) =>
+                movie.title.toLowerCase().includes(lower) ||
+                (movie.imdbId && movie.imdbId.toLowerCase().includes(lower)),
+        );
+    }, [omdbCatalog, cleanedOmdbQuery]);
+
+    useEffect(() => {
+        if (cleanedOmdbQuery.length < 2 || hasLocalOmdbMatch) {
+            return;
+        }
+
+        let cancelled = false;
+
+        const timer = setTimeout(async () => {
+            setRemoteSearch({ query: cleanedOmdbQuery, items: [], loading: true });
+            try {
+                const results = await searchAdminOmdbMovies(cleanedOmdbQuery);
+                if (!cancelled) {
+                    setRemoteSearch({ query: cleanedOmdbQuery, items: results, loading: false });
+                }
+            } catch {
+                if (!cancelled) {
+                    setRemoteSearch({ query: cleanedOmdbQuery, items: [], loading: false });
+                }
+            }
+        }, 350);
+
+        return () => {
+            cancelled = true;
+            clearTimeout(timer);
+        };
+    }, [cleanedOmdbQuery, hasLocalOmdbMatch]);
+
+    const isSearchingOmdb =
+        cleanedOmdbQuery.length >= 2 &&
+        !hasLocalOmdbMatch &&
+        (remoteSearch.query !== cleanedOmdbQuery || remoteSearch.loading);
 
     const previewMovie = useMemo(() => {
-        const cleaned = omdbQuery.trim().toLowerCase();
-        if (!cleaned) {
+        if (!cleanedOmdbQuery) {
             return omdbCatalog[0] || null;
         }
 
-        return (
-            omdbCatalog.find(
-                (movie) =>
-                    movie.title.toLowerCase().includes(cleaned) ||
-                    (movie.imdbId && movie.imdbId.toLowerCase().includes(cleaned)),
-            ) || null
+        const lower = cleanedOmdbQuery.toLowerCase();
+        const localMatch = omdbCatalog.find(
+            (movie) =>
+                movie.title.toLowerCase().includes(lower) ||
+                (movie.imdbId && movie.imdbId.toLowerCase().includes(lower)),
         );
-    }, [omdbCatalog, omdbQuery]);
+
+        if (localMatch) return localMatch;
+        if (remoteSearch.query === cleanedOmdbQuery) {
+            return remoteSearch.items[0] || null;
+        }
+        return null;
+    }, [omdbCatalog, cleanedOmdbQuery, remoteSearch]);
 
     const isPreviewAlreadyImported = useMemo(() => {
         if (!previewMovie) return false;
@@ -210,6 +341,58 @@ export default function AdminPage() {
         () => calculateShowtimeSchedule(screeningStartTime),
         [screeningStartTime],
     );
+
+    const isAutoPremiere = useMemo(() => {
+        if (!selectedMovieId || !screeningDate || !screeningStartTime) {
+            return false;
+        }
+
+        const movieId = Number(selectedMovieId);
+        const proposedStart = `${screeningDate}T${screeningStartTime}`;
+
+        return !scheduledScreenings.some((screening) => {
+            if (
+                screening.movieId !== movieId ||
+                screening.id === editingScreeningId
+            ) {
+                return false;
+            }
+
+            const existingStart =
+                `${screening.date}T${screening.startTime}`;
+
+            if (existingStart < proposedStart) {
+                return true;
+            }
+
+            // If both screenings start simultaneously,
+            // the existing screening with the smaller ID wins.
+            if (existingStart === proposedStart) {
+                return (
+                    editingScreeningId === null ||
+                    screening.id < editingScreeningId
+                );
+            }
+
+            return false;
+        });
+    }, [
+        scheduledScreenings,
+        selectedMovieId,
+        editingScreeningId,
+        screeningDate,
+        screeningStartTime,
+    ]);
+
+    const refreshAdminData = async (preferredCity = selectedLocation, preferredRoomId = selectedRoomId) => {
+        const data = await fetchAdminDashboardInitialData();
+        setTheatres(data.theatres);
+        setLibraryMovies(data.libraryMovies);
+        setOmdbCatalog(data.omdbCatalog);
+        setSalesScreenings(data.salesScreenings);
+        setScheduledScreenings(data.scheduledScreenings);
+        syncSelectedLocationAndRoom(data.theatres, preferredCity, preferredRoomId);
+    };
 
     const handleImportMovie = async () => {
         if (!previewMovie) return;
@@ -227,46 +410,55 @@ export default function AdminPage() {
             return;
         }
 
-        const savedMovie = await importMovieFromOmdb(previewMovie);
-        setLibraryMovies((prev) => [...prev, savedMovie]);
-        setSelectedMovieId(savedMovie.id);
-        setStatusBanner(`Imported "${savedMovie.title}" into Rio Database.`);
+        try {
+            const savedMovie = await importMovieFromOmdb(previewMovie);
+            await refreshAdminData();
+            setSelectedMovieId(savedMovie.id);
+            setStatusBanner(`Imported "${savedMovie.title}" into Rio Database.`);
+        } catch (err) {
+            setStatusBanner(err.message || "Could not import movie.");
+        }
     };
 
     const handleScheduleSubmit = async (e) => {
         e.preventDefault();
+        if (isSubmittingScreening) return;
 
         const chosenMovie = libraryMovies.find((m) => m.id === Number(selectedMovieId));
-        const chosenRoom = ROOM_OPTIONS.find((r) => r.name === selectedRoom) || ROOM_OPTIONS[0];
+        const chosenRoom = availableRoomsForSelectedLocation.find((r) => r.id === selectedRoomId);
 
-        if (!chosenMovie) return;
+        if (!chosenMovie || !selectedLocation || !chosenRoom) {
+            setStatusBanner("Select a valid movie, location, and room before scheduling.");
+            return;
+        }
 
         const payload = {
             movieId: chosenMovie.id,
-            movieTitle: chosenMovie.title,
-            city: selectedLocation,
-            roomName: chosenRoom.name,
-            capacity: chosenRoom.capacity,
+            roomId: chosenRoom.id,
             date: screeningDate,
             startTime: screeningStartTime,
-            isFirstScreening,
         };
 
-        if (editingScreeningId !== null) {
-            const updated = await updateAdminScreening(editingScreeningId, payload);
-            setScheduledScreenings((prev) =>
-                prev.map((item) => (item.id === editingScreeningId ? updated : item)),
-            );
-            setEditingScreeningId(null);
-            setStatusBanner(
-                `Updated screening for "${chosenMovie.title}" in ${selectedLocation} (${chosenRoom.name}). Seat #1 remains reserved for owner.`,
-            );
-        } else {
-            const created = await createAdminScreening(payload);
-            setScheduledScreenings((prev) => [...prev, created]);
-            setStatusBanner(
-                `Scheduled "${chosenMovie.title}" in ${selectedLocation} (${chosenRoom.name}) at ${screeningStartTime}. Seat #1 permanently reserved for owner.`,
-            );
+        setIsSubmittingScreening(true);
+        try {
+            if (editingScreeningId !== null) {
+                await updateAdminScreening(editingScreeningId, payload);
+                await refreshAdminData();
+                setEditingScreeningId(null);
+                setStatusBanner(
+                    `Updated screening for "${chosenMovie.title}" in ${selectedLocation} (${chosenRoom.name}). Seat #1 remains reserved for owner.`,
+                );
+            } else {
+                await createAdminScreening(payload);
+                await refreshAdminData();
+                setStatusBanner(
+                    `Scheduled "${chosenMovie.title}" in ${selectedLocation} (${chosenRoom.name}) at ${screeningStartTime}. Seat #1 permanently reserved for owner.`,
+                );
+            }
+        } catch (err) {
+            setStatusBanner(err.message || "Could not save screening.");
+        } finally {
+            setIsSubmittingScreening(false);
         }
     };
 
@@ -274,26 +466,179 @@ export default function AdminPage() {
         setEditingScreeningId(screening.id);
         setSelectedMovieId(screening.movieId);
         setSelectedLocation(screening.city);
-        setSelectedRoom(screening.roomName);
+        setSelectedRoomId(screening.roomId);
         setScreeningDate(screening.date);
         setScreeningStartTime(screening.startTime);
-        setIsFirstScreening(Boolean(screening.isFirstScreening));
         scheduleFormRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    };
+
+    const handleDeleteScreening = async (id, title) => {
+        try {
+            await deleteAdminScreening(id);
+            await refreshAdminData();
+            if (editingScreeningId === id) {
+                setEditingScreeningId(null);
+            }
+            setStatusBanner(`Removed screening for "${title}".`);
+        } catch (err) {
+            setStatusBanner(err.message || "Could not delete screening.");
+        }
     };
 
     const handleCancelEdit = () => {
         setEditingScreeningId(null);
-        setIsFirstScreening(false);
+        setScreeningDate(getLocalIsoDate(0));
     };
 
-    const handleDeleteScreening = async (id, title) => {
-        await deleteAdminScreening(id);
-        setScheduledScreenings((prev) => prev.filter((item) => item.id !== id));
-        if (editingScreeningId === id) {
-            setEditingScreeningId(null);
+    const handleTheatreSubmit = async (e) => {
+        e.preventDefault();
+        if (isSubmittingTheatre) return;
+
+        const payload = {
+            name: theatreNameInput.trim(),
+            city: theatreCityInput.trim(),
+            address: theatreAddressInput.trim(),
+        };
+
+        setIsSubmittingTheatre(true);
+        try {
+            if (editingTheatreId !== null) {
+                const updated = await updateAdminTheatre(editingTheatreId, payload);
+                await refreshAdminData(updated.city, selectedRoomId);
+                setEditingTheatreId(null);
+                setStatusBanner(`Updated theatre "${updated.name}" (${updated.city}).`);
+            } else {
+                const created = await createAdminTheatre(payload);
+                await refreshAdminData(created.city, selectedRoomId);
+                setStatusBanner(`Added theatre "${created.name}" (${created.city}).`);
+            }
+            setTheatreNameInput("");
+            setTheatreCityInput("");
+            setTheatreAddressInput("");
+        } catch (err) {
+            setStatusBanner(err.message || "Could not save theatre.");
+        } finally {
+            setIsSubmittingTheatre(false);
         }
-        setStatusBanner(`Removed screening for "${title}".`);
     };
+
+    const handleEditTheatre = (theatre) => {
+        setEditingTheatreId(theatre.id);
+        setTheatreNameInput(theatre.name);
+        setTheatreCityInput(theatre.city);
+        setTheatreAddressInput(theatre.address);
+    };
+
+    const handleCancelTheatreEdit = () => {
+        setEditingTheatreId(null);
+        setTheatreNameInput("");
+        setTheatreCityInput("");
+        setTheatreAddressInput("");
+    };
+
+    const handleDeleteTheatre = async (theatre) => {
+        try {
+            await deleteAdminTheatre(theatre.id);
+            await refreshAdminData();
+            if (editingTheatreId === theatre.id) {
+                handleCancelTheatreEdit();
+            }
+            setStatusBanner(`Deleted theatre "${theatre.name}".`);
+        } catch (err) {
+            setStatusBanner(err.message || "Could not delete theatre.");
+        }
+    };
+
+    const getRoomDraft = (theatreId) => {
+        return roomDrafts[theatreId] || { name: "", capacity: "100" };
+    };
+
+    const updateRoomDraft = (theatreId, patch) => {
+        setRoomDrafts((prev) => ({
+            ...prev,
+            [theatreId]: {
+                ...getRoomDraft(theatreId),
+                ...patch,
+            },
+        }));
+    };
+
+    const handleRoomSubmit = async (e, theatre) => {
+        e.preventDefault();
+        if (submittingRoomTheatreId === theatre.id) return;
+
+        const draft = getRoomDraft(theatre.id);
+        const payload = {
+            name: draft.name.trim(),
+            capacity: Number(draft.capacity),
+        };
+
+        setSubmittingRoomTheatreId(theatre.id);
+        try {
+            if (editingRoomId !== null) {
+                const updated = await updateAdminRoom(editingRoomId, payload);
+                await refreshAdminData(theatre.city, updated.id);
+                setEditingRoomId(null);
+                setStatusBanner(
+                    `Updated room "${updated.name}" (${updated.capacity} seats) in ${theatre.name}.`,
+                );
+            } else {
+                const created = await createAdminRoom(theatre.id, payload);
+                await refreshAdminData(theatre.city, created.id);
+                setStatusBanner(
+                    `Added room "${created.name}" (${created.capacity} seats) to ${theatre.name}.`,
+                );
+            }
+            setRoomDrafts((prev) => ({
+                ...prev,
+                [theatre.id]: { name: "", capacity: "100" },
+            }));
+        } catch (err) {
+            setStatusBanner(err.message || "Could not save room.");
+        } finally {
+            setSubmittingRoomTheatreId(null);
+        }
+    };
+
+    const handleEditRoom = (theatreId, room) => {
+        setEditingRoomId(room.id);
+        setRoomDrafts((prev) => ({
+            ...prev,
+            [theatreId]: {
+                name: room.name,
+                capacity: String(room.capacity),
+            },
+        }));
+    };
+
+    const handleCancelRoomEdit = (theatreId) => {
+        setEditingRoomId(null);
+        setRoomDrafts((prev) => ({
+            ...prev,
+            [theatreId]: { name: "", capacity: "100" },
+        }));
+    };
+
+    const handleDeleteRoom = async (theatre, room) => {
+        try {
+            await deleteAdminRoom(room.id);
+            await refreshAdminData();
+            if (editingRoomId === room.id) {
+                setEditingRoomId(null);
+            }
+            setStatusBanner(`Deleted room "${room.name}" from ${theatre.name}.`);
+        } catch (err) {
+            setStatusBanner(err.message || "Could not delete room.");
+        }
+    };
+
+    const canScheduleScreening =
+        !isSubmittingScreening &&
+        libraryMovies.length > 0 &&
+        Boolean(selectedLocation) &&
+        availableRoomsForSelectedLocation.some(
+            (room) => room.id === selectedRoomId,
+        );
 
     return (
         <div className="admin-page">
@@ -329,7 +674,9 @@ export default function AdminPage() {
                     <p className="admin-main-subtitle">
                         Your daily sales and screening schedule, in one place.
                     </p>
-                    <p className="admin-meta-caption">Example data · Today, 16 Nov 2026</p>
+                    <p className="admin-meta-caption">
+                        Live database · Today, {formatDateLabel(todayIso)}
+                    </p>
                 </div>
 
                 {statusBanner && (
@@ -376,8 +723,11 @@ export default function AdminPage() {
                                             onChange={(e) => setLocationFilter(e.target.value)}
                                         >
                                             <option value="All Locations">All Locations</option>
-                                            <option value="Oulu">Oulu</option>
-                                            <option value="Tampere">Tampere</option>
+                                            {locationOptions.map((city) => (
+                                                <option key={city} value={city}>
+                                                    {city}
+                                                </option>
+                                            ))}
                                         </select>
                                         <ChevronDown size={16} className="admin-select-icon" />
                                     </div>
@@ -395,7 +745,9 @@ export default function AdminPage() {
                                             onChange={(e) => setDateFilter(e.target.value)}
                                         >
                                             <option value="today">Today</option>
-                                            <option value="tomorrow">Tomorrow (17 Nov)</option>
+                                            <option value="tomorrow">
+                                                Tomorrow ({formatDateLabel(tomorrowIso)})
+                                            </option>
                                             <option value="all">All Dates</option>
                                         </select>
                                         <ChevronDown size={16} className="admin-select-icon" />
@@ -411,12 +763,12 @@ export default function AdminPage() {
                                     </p>
                                     <hr className="admin-card-divider" />
                                     <div className="admin-kpi-breakdown">
-                                        <span>
-                                            Oulu <strong>{formatCurrency(salesMetrics.ouluRevenue)}</strong>
-                                        </span>
-                                        <span>
-                                            Tampere <strong>{formatCurrency(salesMetrics.tampereRevenue)}</strong>
-                                        </span>
+                                        {salesMetrics.byCity.map((entry) => (
+                                            <span key={entry.city}>
+                                                {entry.city}{" "}
+                                                <strong>{formatCurrency(entry.revenue)}</strong>
+                                            </span>
+                                        ))}
                                     </div>
                                 </article>
 
@@ -427,12 +779,11 @@ export default function AdminPage() {
                                     </p>
                                     <hr className="admin-card-divider" />
                                     <div className="admin-kpi-breakdown">
-                                        <span>
-                                            Oulu <strong>{salesMetrics.ouluSeats} seats</strong>
-                                        </span>
-                                        <span>
-                                            Tampere <strong>{salesMetrics.tampereSeats} seats</strong>
-                                        </span>
+                                        {salesMetrics.byCity.map((entry) => (
+                                            <span key={entry.city}>
+                                                {entry.city} <strong>{entry.seats} seats</strong>
+                                            </span>
+                                        ))}
                                     </div>
                                 </article>
                             </div>
@@ -471,7 +822,9 @@ export default function AdminPage() {
                                         ) : (
                                             filteredSales.map((row) => (
                                                 <tr key={row.id}>
-                                                    <td className="font-semibold">{row.movieTitle}</td>
+                                                    <td className="font-semibold">
+                                                        {row.movieTitle}
+                                                    </td>
                                                     <td>{row.city}</td>
                                                     <td>
                                                         {row.roomName} ({row.capacity} seats)
@@ -490,7 +843,7 @@ export default function AdminPage() {
                                     <tfoot>
                                         <tr>
                                             <td colSpan={4} className="admin-muted-text">
-                                                Total across both locations
+                                                Total across all locations
                                             </td>
                                             <td className="font-bold">
                                                 {salesMetrics.totalSeats} seats
@@ -544,7 +897,8 @@ export default function AdminPage() {
                             </div>
 
                             <p className="admin-footnote">
-                                Seat #1 is permanently reserved for the owner in every screening and is not included in seats sold.
+                                Seat #1 is permanently reserved for the owner in every screening and
+                                is not included in seats sold.
                             </p>
                         </section>
 
@@ -562,7 +916,7 @@ export default function AdminPage() {
                                     2. Movies &amp; Screenings
                                 </h2>
                                 <p className="admin-section-subtitle">
-                                    Find a movie. Choose a room. Set the start time.
+                                    Manage theatres and rooms, import movies, and schedule showtimes.
                                 </p>
                             </div>
 
@@ -570,7 +924,9 @@ export default function AdminPage() {
                                 {/* Left Panel: Import Movie from OMDb */}
                                 <article className="admin-panel-card">
                                     <div className="admin-panel-header">
-                                        <h3 className="admin-panel-title">Import Movie from OMDb</h3>
+                                        <h3 className="admin-panel-title">
+                                            Import Movie from OMDb
+                                        </h3>
                                         <p className="admin-panel-desc">
                                             Preview a movie before adding it to Rio.
                                         </p>
@@ -592,7 +948,9 @@ export default function AdminPage() {
                                             <div>
                                                 <span
                                                     className={`admin-status-pill ${
-                                                        isPreviewAlreadyImported ? "imported" : "pending"
+                                                        isPreviewAlreadyImported
+                                                            ? "imported"
+                                                            : "pending"
                                                     }`}
                                                 >
                                                     {isPreviewAlreadyImported
@@ -612,19 +970,32 @@ export default function AdminPage() {
                                                         {previewMovie.title}
                                                     </h4>
                                                     <p className="admin-omdb-meta">
-                                                        {previewMovie.releaseYear} ·{" "}
-                                                        {previewMovie.durationMinutes} min
+                                                        {previewMovie.releaseYear || "—"}
+                                                        {previewMovie.durationMinutes
+                                                            ? ` · ${previewMovie.durationMinutes} min`
+                                                            : ""}
                                                     </p>
-                                                    <span className="admin-omdb-role">Director</span>
-                                                    <p className="admin-omdb-director">
-                                                        {previewMovie.directors.join(", ")}
-                                                    </p>
+                                                    {previewMovie.directors &&
+                                                        previewMovie.directors.length > 0 && (
+                                                            <>
+                                                                <span className="admin-omdb-role">
+                                                                    Director
+                                                                </span>
+                                                                <p className="admin-omdb-director">
+                                                                    {previewMovie.directors.join(
+                                                                        ", ",
+                                                                    )}
+                                                                </p>
+                                                            </>
+                                                        )}
                                                 </div>
                                             </div>
                                         </>
                                     ) : (
                                         <div className="admin-omdb-empty">
-                                            No OMDb match for &ldquo;{omdbQuery}&rdquo;. Try Shang-Chi, Dune, Oppenheimer, or tt9376612.
+                                            {isSearchingOmdb
+                                                ? `Searching OMDb for "${cleanedOmdbQuery}"...`
+                                                : `No OMDb match for "${omdbQuery}". Try Shang-Chi, Dune, Oppenheimer, or tt9376612.`}
                                         </div>
                                     )}
 
@@ -655,9 +1026,15 @@ export default function AdminPage() {
                                         </p>
                                     </div>
 
-                                    <form className="admin-schedule-form" onSubmit={handleScheduleSubmit}>
+                                    <form
+                                        className="admin-schedule-form"
+                                        onSubmit={handleScheduleSubmit}
+                                    >
                                         <div className="admin-field-group">
-                                            <label htmlFor="schedule-movie-select" className="admin-label">
+                                            <label
+                                                htmlFor="schedule-movie-select"
+                                                className="admin-label"
+                                            >
                                                 Movie · from Rio library
                                             </label>
                                             <div className="admin-select-wrapper">
@@ -675,62 +1052,88 @@ export default function AdminPage() {
                                                         </option>
                                                     ))}
                                                 </select>
-                                                <ChevronDown size={16} className="admin-select-icon" />
+                                                <ChevronDown
+                                                    size={16}
+                                                    className="admin-select-icon"
+                                                />
                                             </div>
                                         </div>
 
                                         <div className="admin-two-col-controls">
                                             <div className="admin-field-group">
                                                 <span className="admin-label">Location</span>
-                                                <div
-                                                    className="admin-choice-pair"
-                                                    role="group"
-                                                    aria-label="Location"
-                                                >
-                                                    {LOCATION_OPTIONS.map((city) => (
-                                                        <button
-                                                            key={city}
-                                                            type="button"
-                                                            className={`admin-choice-btn ${
-                                                                selectedLocation === city ? "active" : ""
-                                                            }`}
-                                                            onClick={() => setSelectedLocation(city)}
-                                                        >
-                                                            <span className="choice-main">{city}</span>
-                                                        </button>
-                                                    ))}
-                                                </div>
+                                                {locationOptions.length === 0 ? (
+                                                    <p className="admin-panel-hint">
+                                                        No locations yet. Add a theatre below.
+                                                    </p>
+                                                ) : (
+                                                    <div
+                                                        className="admin-choice-pair"
+                                                        role="group"
+                                                        aria-label="Location"
+                                                    >
+                                                        {locationOptions.map((city) => (
+                                                            <button
+                                                                key={city}
+                                                                type="button"
+                                                                className={`admin-choice-btn ${
+                                                                    selectedLocation === city
+                                                                        ? "active"
+                                                                        : ""
+                                                                }`}
+                                                                onClick={() =>
+                                                                    handleSelectLocation(city)
+                                                                }
+                                                            >
+                                                                <span className="choice-main">
+                                                                    {city}
+                                                                </span>
+                                                            </button>
+                                                        ))}
+                                                    </div>
+                                                )}
                                             </div>
 
                                             <div className="admin-field-group">
                                                 <span className="admin-label">Screening Room</span>
-                                                <div
-                                                    className="admin-choice-pair"
-                                                    role="group"
-                                                    aria-label="Screening Room"
-                                                >
-                                                    {ROOM_OPTIONS.map((room) => (
-                                                        <button
-                                                            key={room.name}
-                                                            type="button"
-                                                            className={`admin-choice-btn ${
-                                                                selectedRoom === room.name ? "active" : ""
-                                                            }`}
-                                                            onClick={() => setSelectedRoom(room.name)}
-                                                        >
-                                                            <span className="choice-main">{room.name}</span>
-                                                            <span className="choice-sub">
-                                                                {room.capacity} seats
-                                                            </span>
-                                                        </button>
-                                                    ))}
-                                                </div>
+                                                {availableRoomsForSelectedLocation.length === 0 ? (
+                                                    <p className="admin-panel-hint">
+                                                        No rooms yet. Add a room to this theatre below.
+                                                    </p>
+                                                ) : (
+                                                    <div
+                                                        className="admin-choice-pair"
+                                                        role="group"
+                                                        aria-label="Screening Room"
+                                                    >
+                                                        {availableRoomsForSelectedLocation.map((room) => (
+                                                            <button
+                                                                key={room.id}
+                                                                type="button"
+                                                                className={`admin-choice-btn ${selectedRoomId === room.id ? "active" : ""
+                                                                    }`}
+                                                                onClick={() => setSelectedRoomId(room.id)}
+                                                            >
+                                                                <span className="choice-main">
+                                                                    {room.name}
+                                                                </span>
+
+                                                                <span className="choice-sub">
+                                                                    {room.theatreName} · {room.capacity} seats
+                                                                </span>
+                                                            </button>
+                                                        ))}
+                                                    </div>
+                                                )}
                                             </div>
                                         </div>
 
                                         <div className="admin-two-col-controls">
                                             <div className="admin-field-group">
-                                                <label htmlFor="schedule-date-input" className="admin-label">
+                                                <label
+                                                    htmlFor="schedule-date-input"
+                                                    className="admin-label"
+                                                >
                                                     Date
                                                 </label>
                                                 <input
@@ -738,13 +1141,18 @@ export default function AdminPage() {
                                                     type="date"
                                                     className="admin-input"
                                                     value={screeningDate}
-                                                    onChange={(e) => setScreeningDate(e.target.value)}
+                                                    onChange={(e) =>
+                                                        setScreeningDate(e.target.value)
+                                                    }
                                                     required
                                                 />
                                             </div>
 
                                             <div className="admin-field-group">
-                                                <label htmlFor="schedule-time-input" className="admin-label">
+                                                <label
+                                                    htmlFor="schedule-time-input"
+                                                    className="admin-label"
+                                                >
                                                     Start Time
                                                 </label>
                                                 <input
@@ -762,7 +1170,8 @@ export default function AdminPage() {
 
                                         <div className="admin-showtime-rules">
                                             <p className="admin-rules-caption">
-                                                Doors open 15 min before ads; ads start 12 min before movie
+                                                Doors open 15 min before ads; ads start 12 min
+                                                before movie
                                             </p>
                                             <p className="admin-rules-timeline">
                                                 Doors {showtimeBreakdown.doors} · Ads{" "}
@@ -774,37 +1183,39 @@ export default function AdminPage() {
                                         <div className="admin-premiere-box">
                                             <div>
                                                 <p className="admin-premiere-title">
-                                                    First Screening Ever
+                                                        {isAutoPremiere
+                                                            ? "Premiere Screening (Automatic)"
+                                                            : "Standard Screening Pricing"}
                                                 </p>
                                                 <p className="admin-premiere-sub">
-                                                    +15% premiere surcharge
+                                                        {isAutoPremiere
+                                                            ? "+15% premiere surcharge (€14.95) · Earliest scheduled screening"
+                                                            : "Standard ticket price (€13.00) · An earlier screening is scheduled"}
                                                 </p>
                                             </div>
 
-                                            <button
-                                                type="button"
-                                                role="switch"
-                                                aria-checked={isFirstScreening}
-                                                aria-label="First Screening Ever +15% premiere surcharge"
-                                                className={`admin-switch ${
-                                                    isFirstScreening ? "checked" : ""
+                                            <span
+                                                className={`admin-status-pill ${
+                                                    isAutoPremiere ? "pending" : "imported"
                                                 }`}
-                                                onClick={() =>
-                                                    setIsFirstScreening((prev) => !prev)
-                                                }
                                             >
-                                                <span className="admin-switch-thumb" />
-                                            </button>
+                                                {isAutoPremiere ? "+15% Premiere" : "Standard"}
+                                            </span>
                                         </div>
 
                                         <div className="admin-form-actions">
                                             <button
                                                 type="submit"
                                                 className="admin-btn-primary"
+                                                disabled={!canScheduleScreening}
                                             >
-                                                {editingScreeningId !== null
-                                                    ? "Save Screening Changes"
-                                                    : "Schedule Screening"}
+                                                {isSubmittingScreening
+                                                    ? editingScreeningId !== null
+                                                        ? "Saving..."
+                                                        : "Scheduling..."
+                                                    : editingScreeningId !== null
+                                                      ? "Save Screening Changes"
+                                                      : "Schedule Screening"}
                                             </button>
 
                                             {editingScreeningId !== null && (
@@ -819,6 +1230,276 @@ export default function AdminPage() {
                                         </div>
                                     </form>
                                 </article>
+                            </div>
+
+                            {/* Theatres & Rooms Management */}
+                            <div className="admin-subsection-header">
+                                <h3 className="admin-subsection-title">Theatres &amp; Rooms</h3>
+                                <span className="admin-subsection-meta">
+                                    {theatres.length}{" "}
+                                    {theatres.length === 1 ? "theatre" : "theatres"} configured
+                                </span>
+                            </div>
+
+                            <div className="admin-workspace-grid">
+                                <article className="admin-panel-card">
+                                    <div className="admin-panel-header">
+                                        <h4 className="admin-panel-title">
+                                            {editingTheatreId !== null
+                                                ? "Edit theatre"
+                                                : "Add a theatre"}
+                                        </h4>
+                                        <p className="admin-panel-desc">
+                                            Create cinema locations directly in the database.
+                                        </p>
+                                    </div>
+
+                                    <form
+                                        className="admin-schedule-form"
+                                        onSubmit={handleTheatreSubmit}
+                                    >
+                                        <div className="admin-field-group">
+                                            <label
+                                                htmlFor="theatre-name-input"
+                                                className="admin-label"
+                                            >
+                                                Theatre Name
+                                            </label>
+                                            <input
+                                                id="theatre-name-input"
+                                                type="text"
+                                                className="admin-input"
+                                                placeholder="e.g. Rio Cinema Oulu"
+                                                value={theatreNameInput}
+                                                onChange={(e) =>
+                                                    setTheatreNameInput(e.target.value)
+                                                }
+                                                required
+                                            />
+                                        </div>
+
+                                        <div className="admin-two-col-controls">
+                                            <div className="admin-field-group">
+                                                <label
+                                                    htmlFor="theatre-city-input"
+                                                    className="admin-label"
+                                                >
+                                                    City
+                                                </label>
+                                                <input
+                                                    id="theatre-city-input"
+                                                    type="text"
+                                                    className="admin-input"
+                                                    placeholder="e.g. Oulu"
+                                                    value={theatreCityInput}
+                                                    onChange={(e) =>
+                                                        setTheatreCityInput(e.target.value)
+                                                    }
+                                                    required
+                                                />
+                                            </div>
+
+                                            <div className="admin-field-group">
+                                                <label
+                                                    htmlFor="theatre-address-input"
+                                                    className="admin-label"
+                                                >
+                                                    Street Address
+                                                </label>
+                                                <input
+                                                    id="theatre-address-input"
+                                                    type="text"
+                                                    className="admin-input"
+                                                    placeholder="e.g. Hallituskatu 11"
+                                                    value={theatreAddressInput}
+                                                    onChange={(e) =>
+                                                        setTheatreAddressInput(e.target.value)
+                                                    }
+                                                    required
+                                                />
+                                            </div>
+                                        </div>
+
+                                        <div className="admin-form-actions">
+                                            <button
+                                                type="submit"
+                                                className="admin-btn-primary"
+                                                disabled={isSubmittingTheatre}
+                                            >
+                                                {isSubmittingTheatre
+                                                    ? "Saving..."
+                                                    : editingTheatreId !== null
+                                                      ? "Save Theatre Changes"
+                                                      : "Add Theatre"}
+                                            </button>
+
+                                            {editingTheatreId !== null && (
+                                                <button
+                                                    type="button"
+                                                    className="admin-btn-secondary"
+                                                    onClick={handleCancelTheatreEdit}
+                                                >
+                                                    Cancel Theatre Edit
+                                                </button>
+                                            )}
+                                        </div>
+                                    </form>
+                                </article>
+
+                                <div className="admin-theatres-list">
+                                    {theatres.length === 0 ? (
+                                        <div className="admin-omdb-empty">
+                                            No theatres in the database yet. Add your first theatre
+                                            on the left, then add screening rooms to it.
+                                        </div>
+                                    ) : (
+                                        theatres.map((theatre) => {
+                                            const draft = getRoomDraft(theatre.id);
+                                            const isEditingRoomInThisTheatre = (
+                                                theatre.rooms || []
+                                            ).some((r) => r.id === editingRoomId);
+
+                                            return (
+                                                <article
+                                                    key={theatre.id}
+                                                    className="admin-panel-card"
+                                                >
+                                                    <div className="admin-theatre-card-head">
+                                                        <div>
+                                                            <h4 className="admin-panel-title">
+                                                                {theatre.name}
+                                                            </h4>
+                                                            <p className="admin-panel-desc">
+                                                                {theatre.city} · {theatre.address}
+                                                            </p>
+                                                        </div>
+                                                        <div className="admin-row-actions">
+                                                            <button
+                                                                type="button"
+                                                                className="admin-action-link edit"
+                                                                onClick={() =>
+                                                                    handleEditTheatre(theatre)
+                                                                }
+                                                            >
+                                                                Edit Theatre
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                className="admin-action-link delete"
+                                                                onClick={() =>
+                                                                    handleDeleteTheatre(theatre)
+                                                                }
+                                                            >
+                                                                Delete Theatre
+                                                            </button>
+                                                        </div>
+                                                    </div>
+
+                                                    {(theatre.rooms || []).length > 0 && (
+                                                        <ul className="admin-room-list">
+                                                            {theatre.rooms.map((room) => (
+                                                                <li
+                                                                    key={room.id}
+                                                                    className="admin-room-item"
+                                                                >
+                                                                    <span>
+                                                                        <strong>{room.name}</strong>{" "}
+                                                                        · {room.capacity} seats
+                                                                    </span>
+                                                                    <div className="admin-row-actions">
+                                                                        <button
+                                                                            type="button"
+                                                                            className="admin-action-link edit"
+                                                                            onClick={() =>
+                                                                                handleEditRoom(
+                                                                                    theatre.id,
+                                                                                    room,
+                                                                                )
+                                                                            }
+                                                                        >
+                                                                            Edit Room
+                                                                        </button>
+                                                                        <button
+                                                                            type="button"
+                                                                            className="admin-action-link delete"
+                                                                            onClick={() =>
+                                                                                handleDeleteRoom(
+                                                                                    theatre,
+                                                                                    room,
+                                                                                )
+                                                                            }
+                                                                        >
+                                                                            Delete Room
+                                                                        </button>
+                                                                    </div>
+                                                                </li>
+                                                            ))}
+                                                        </ul>
+                                                    )}
+
+                                                    <form
+                                                        className="admin-room-inline-form"
+                                                        onSubmit={(e) =>
+                                                            handleRoomSubmit(e, theatre)
+                                                        }
+                                                    >
+                                                        <input
+                                                            type="text"
+                                                            aria-label={`Room name for ${theatre.name}`}
+                                                            className="admin-input"
+                                                            placeholder="Room name (e.g. Room 1)"
+                                                            value={draft.name}
+                                                            onChange={(e) =>
+                                                                updateRoomDraft(theatre.id, {
+                                                                    name: e.target.value,
+                                                                })
+                                                            }
+                                                            required
+                                                        />
+                                                        <input
+                                                            type="number"
+                                                            min={1}
+                                                            max={5000}
+                                                            aria-label={`Seat capacity for ${theatre.name}`}
+                                                            className="admin-input"
+                                                            placeholder="Seats"
+                                                            value={draft.capacity}
+                                                            onChange={(e) =>
+                                                                updateRoomDraft(theatre.id, {
+                                                                    capacity: e.target.value,
+                                                                })
+                                                            }
+                                                            required
+                                                        />
+                                                        <button
+                                                            type="submit"
+                                                            className="admin-btn-secondary"
+                                                            disabled={
+                                                                submittingRoomTheatreId ===
+                                                                theatre.id
+                                                            }
+                                                        >
+                                                            {isEditingRoomInThisTheatre
+                                                                ? "Save Room"
+                                                                : "Add Room"}
+                                                        </button>
+                                                        {isEditingRoomInThisTheatre && (
+                                                            <button
+                                                                type="button"
+                                                                className="admin-btn-secondary"
+                                                                onClick={() =>
+                                                                    handleCancelRoomEdit(theatre.id)
+                                                                }
+                                                            >
+                                                                Cancel
+                                                            </button>
+                                                        )}
+                                                    </form>
+                                                </article>
+                                            );
+                                        })
+                                    )}
+                                </div>
                             </div>
 
                             {/* Scheduled Screenings List */}
@@ -847,7 +1528,12 @@ export default function AdminPage() {
                                         {scheduledScreenings.map((item) => (
                                             <tr key={item.id}>
                                                 <td className="font-semibold">{item.movieTitle}</td>
-                                                <td>{item.city}</td>
+                                                <td>
+                                                    {item.city}
+                                                    <span className="admin-muted-text">
+                                                        {" · "}{item.theatreName}
+                                                    </span>
+                                                </td>
                                                 <td>
                                                     {item.roomName} ({item.capacity} seats)
                                                 </td>
@@ -860,7 +1546,9 @@ export default function AdminPage() {
                                                             +15% premiere
                                                         </span>
                                                     ) : (
-                                                        <span className="admin-muted-text">Standard</span>
+                                                        <span className="admin-muted-text">
+                                                            Standard
+                                                        </span>
                                                     )}
                                                 </td>
                                                 <td className="text-right">
@@ -868,7 +1556,9 @@ export default function AdminPage() {
                                                         <button
                                                             type="button"
                                                             className="admin-action-link edit"
-                                                            onClick={() => handleEditScreening(item)}
+                                                            onClick={() =>
+                                                                handleEditScreening(item)
+                                                            }
                                                         >
                                                             Edit
                                                         </button>
@@ -900,7 +1590,9 @@ export default function AdminPage() {
                                             {item.movieTitle}
                                         </h4>
                                         <p className="admin-mobile-card-sub">
-                                            {item.city} · {item.roomName} ({item.capacity} seats)
+                                            {item.city} · {item.theatreName}
+                                            <br />
+                                            {item.roomName} ({item.capacity} seats)
                                         </p>
                                         <p className="admin-mobile-card-time">
                                             {formatDateLabel(item.date)} · {item.startTime}

@@ -9,6 +9,7 @@ const movieCatalogMocks = {
     getNowShowingMovies: jest.fn(),
     getUpcomingMovieScreenings: jest.fn(),
     importMovieByTitle: jest.fn(),
+    getStoredMovieByImdbId: jest.fn(),
 };
 const poolMock = { query: jest.fn() };
 
@@ -38,56 +39,20 @@ describe("Movie catalog API routes", () => {
     movieCatalogMocks.getMovieByImdbId.mockReset();
     movieCatalogMocks.getUpcomingMovieScreenings.mockReset();
     movieCatalogMocks.getNowShowingMovies.mockReset();
+    movieCatalogMocks.getStoredMovieByImdbId.mockReset();
   });
 
-  test("imports a movie using a title and year and returns the saved movie", async () => {
-    const savedMovie = { id: 1, imdbId: "tt0780504", title: "Drive" };
-    movieCatalogMocks.importMovieByTitle.mockResolvedValueOnce(savedMovie);
+    test("rejects movie imports through the legacy public endpoint", async () => {
+        const response = await request(app)
+            .post("/api/movies/import")
+            .send({ title: "Drive", year: "2011" });
 
-    const response = await request(app)
-      .post("/api/movies/import")
-      .send({ title: "  Drive  ", year: "2011" });
+        expect(response.status).toBe(404);
+        expect(response.body.error.code).toBe("ROUTE_NOT_FOUND");
 
-    expect(response.status).toBe(200);
-    expect(response.body).toEqual(savedMovie);
-    expect(movieCatalogMocks.importMovieByTitle).toHaveBeenCalledWith(
-      "Drive",
-      "2011",
-    );
-  });
-
-  test.each([
-    ["missing title", { year: "2011" }, "INVALID_TITLE"],
-    ["empty title", { title: "" }, "INVALID_TITLE"],
-    ["whitespace-only title", { title: "   " }, "INVALID_TITLE"],
-    ["title exceeding 100 characters", { title: "A".repeat(101) }, "INVALID_TITLE"],
-    ["invalid year", { title: "Drive", year: "20xx" }, "INVALID_RELEASE_YEAR"],
-    ["year with too few digits", { title: "Drive", year: "201" }, "INVALID_RELEASE_YEAR"],
-  ])("rejects %s without importing a movie", async (scenario, payload, errorCode) => {
-    const response = await request(app)
-        .post("/api/movies/import")
-        .send(payload);
-
-    expect(response.status).toBe(400);
-    expect(response.body.error.code).toBe(errorCode);
-    expect(movieCatalogMocks.importMovieByTitle).not.toHaveBeenCalled();
-  });
-
-  test("returns catalog errors using their HTTP status", async () => {
-    movieCatalogMocks.importMovieByTitle.mockRejectedValueOnce(
-      new MockMovieCatalogError("Movie not found.", 404),
-    );
-
-    const response = await request(app)
-      .post("/api/movies/import")
-      .send({ title: "No such movie" });
-
-    expect(response.status).toBe(404);
-    expect(response.body.error).toEqual({
-      code: "MOVIE_IMPORT_FAILED",
-      message: "Movie not found.",
+        expect(movieCatalogMocks.importMovieByTitle).not.toHaveBeenCalled();
+        expect(movieCatalogMocks.getMovieByImdbId).not.toHaveBeenCalled();
     });
-  });
 
   test("lists movies from the catalog using validated pagination and filters", async () => {
     movieCatalogMocks.getMovieList.mockResolvedValueOnce({
@@ -113,6 +78,48 @@ describe("Movie catalog API routes", () => {
       offset: 5,
     });
   });
+
+    test("returns empty local search results without importing movies", async () => {
+        movieCatalogMocks.getMovieList.mockResolvedValueOnce({
+            items: [],
+            total: 0,
+        });
+
+        const response = await request(app)
+            .get("/api/movies")
+            .query({ q: "Nonexistent Movie" });
+
+        expect(response.status).toBe(200);
+        expect(response.body).toEqual({
+            items: [],
+            total: 0,
+            page: 1,
+            limit: 20,
+        });
+
+        expect(movieCatalogMocks.getMovieList).toHaveBeenCalledWith({
+            query: "Nonexistent Movie",
+            releaseYear: undefined,
+            limit: 20,
+            offset: 0,
+        });
+
+        expect(movieCatalogMocks.getMovieByImdbId).not.toHaveBeenCalled();
+        expect(movieCatalogMocks.importMovieByTitle).not.toHaveBeenCalled();
+    });
+
+    test("does not expose the legacy public OMDb search endpoint", async () => {
+        const response = await request(app)
+            .get("/api/movies/search")
+            .query({ q: "Drive" });
+
+        expect(response.status).toBe(400);
+        expect(response.body.error.code).toBe("INVALID_MOVIE_ID");
+
+        expect(movieCatalogMocks.getStoredMovieByImdbId).not.toHaveBeenCalled();
+        expect(movieCatalogMocks.getMovieByImdbId).not.toHaveBeenCalled();
+        expect(movieCatalogMocks.importMovieByTitle).not.toHaveBeenCalled();
+    });
 
   test.each([
     ["zero page", { page: 0 }, "INVALID_PAGE"],
@@ -148,25 +155,25 @@ describe("Movie catalog API routes", () => {
     });
   });
 
-  test("returns a movie from PostgreSQL using its numerical ID", async () => {
-    const movie = {
-        id: 42,
-        imdbId: "tt0780504",
-        title: "Drive",
-        releaseYear: 2011,
-        genres: ["Action", "Drama"],
-        directors: ["Nicolas Winding Refn"],
-    };
+    test("returns a movie from PostgreSQL using its numerical ID", async () => {
+        const movie = {
+            id: 42,
+            imdbId: "tt0780504",
+            title: "Drive",
+            releaseYear: 2011,
+            genres: ["Action", "Drama"],
+            directors: ["Nicolas Winding Refn"],
+        };
 
-    movieCatalogMocks.getMovie.mockResolvedValueOnce(movie);
+        movieCatalogMocks.getMovie.mockResolvedValueOnce(movie);
 
-    const response = await request(app).get("/api/movies/42");
+        const response = await request(app).get("/api/movies/42");
 
-    expect(response.status).toBe(200);
-    expect(response.body).toEqual(movie);
-    expect(movieCatalogMocks.getMovie).toHaveBeenCalledWith(42);
-    expect(movieCatalogMocks.getMovieByImdbId).not.toHaveBeenCalled();
-  });
+        expect(response.status).toBe(200);
+        expect(response.body).toEqual(movie);
+        expect(movieCatalogMocks.getMovie).toHaveBeenCalledWith(42);
+        expect(movieCatalogMocks.getStoredMovieByImdbId).not.toHaveBeenCalled();
+    });
 
   test("returns 404 when a numerical movie ID does not exist", async () => {
     movieCatalogMocks.getMovie.mockResolvedValueOnce(null);
@@ -322,47 +329,60 @@ describe("Movie catalog API routes", () => {
     expect(response.body.database).toBe("unavailable");
   });
 
-  test("retrieves a movie using its IMDb ID", async () => {
-    const movie = {
-        id: 42,
-        imdbId: "tt0780504",
-        title: "Drive",
-        releaseYear: 2011,
-    };
+    test("retrieves a stored movie using its IMDb ID", async () => {
+        const movie = {
+            id: 42,
+            imdbId: "tt0780504",
+            title: "Drive",
+            releaseYear: 2011,
+        };
 
-    movieCatalogMocks.getMovieByImdbId.mockResolvedValueOnce(movie);
+        movieCatalogMocks.getStoredMovieByImdbId.mockResolvedValueOnce(movie);
 
-    const response = await request(app).get("/api/movies/tt0780504");
+        const response = await request(app).get("/api/movies/tt0780504");
 
-    expect(response.status).toBe(200);
-    expect(response.body).toEqual(movie);
-    expect(movieCatalogMocks.getMovieByImdbId).toHaveBeenCalledWith("tt0780504");
-    expect(movieCatalogMocks.getMovie).not.toHaveBeenCalled();
-  });
+        expect(response.status).toBe(200);
+        expect(response.body).toEqual(movie);
 
-  test("rejects invalid movie identifiers", async () => {
-    const invalidNumericId = await request(app).get("/api/movies/0");
-    const invalidImdbId = await request(app).get("/api/movies/ttinvalid");
-    const invalidTextId = await request(app).get("/api/movies/invalid");
+        expect(movieCatalogMocks.getStoredMovieByImdbId)
+            .toHaveBeenCalledWith("tt0780504");
 
-    expect(invalidNumericId.status).toBe(400);
-    expect(invalidImdbId.status).toBe(400);
-    expect(invalidTextId.status).toBe(400);
+        expect(movieCatalogMocks.getMovieByImdbId).not.toHaveBeenCalled();
+        expect(movieCatalogMocks.importMovieByTitle).not.toHaveBeenCalled();
+        expect(movieCatalogMocks.getMovie).not.toHaveBeenCalled();
+    });
 
-    expect(movieCatalogMocks.getMovie).not.toHaveBeenCalled();
-    expect(movieCatalogMocks.getMovieByImdbId).not.toHaveBeenCalled();
-  });
+    test("rejects invalid movie identifiers", async () => {
+        const invalidNumericId = await request(app).get("/api/movies/0");
+        const invalidImdbId = await request(app).get("/api/movies/ttinvalid");
+        const invalidTextId = await request(app).get("/api/movies/invalid");
 
-  test("returns 404 when an IMDb movie cannot be found", async () => {
-    movieCatalogMocks.getMovieByImdbId.mockRejectedValueOnce(
-        new MockMovieCatalogError("Movie not found.", 404),
-    );
+        expect(invalidNumericId.status).toBe(400);
+        expect(invalidImdbId.status).toBe(400);
+        expect(invalidTextId.status).toBe(400);
 
-    const response = await request(app).get("/api/movies/tt9999999");
+        expect(movieCatalogMocks.getMovie).not.toHaveBeenCalled();
+        expect(movieCatalogMocks.getStoredMovieByImdbId).not.toHaveBeenCalled();
+        expect(movieCatalogMocks.getMovieByImdbId).not.toHaveBeenCalled();
+    });
 
-    expect(response.status).toBe(404);
-    expect(response.body.error.message).toBe("Movie not found.");
-  });
+    test("returns 404 without importing an IMDb movie missing from PostgreSQL", async () => {
+        movieCatalogMocks.getStoredMovieByImdbId.mockResolvedValueOnce(null);
+
+        const response = await request(app).get("/api/movies/tt9999999");
+
+        expect(response.status).toBe(404);
+        expect(response.body.error).toEqual({
+            code: "MOVIE_NOT_FOUND",
+            message: "Movie was not found.",
+        });
+
+        expect(movieCatalogMocks.getStoredMovieByImdbId)
+            .toHaveBeenCalledWith("tt9999999");
+
+        expect(movieCatalogMocks.getMovieByImdbId).not.toHaveBeenCalled();
+        expect(movieCatalogMocks.importMovieByTitle).not.toHaveBeenCalled();
+    });
 
   test("returns upcoming screenings for an existing movie", async () => {
     const movie = {

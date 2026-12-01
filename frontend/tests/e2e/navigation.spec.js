@@ -69,7 +69,7 @@ test.describe("Navigation", () => {
     await expect(page).toHaveURL(/\/cart$/);
 
     await expect(
-      page.getByRole("heading", { name: "Shopping cart" }),
+      page.getByText("Shopping Cart Page (In Progress)"),
     ).toBeVisible();
   });
 
