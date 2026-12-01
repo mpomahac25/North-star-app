@@ -9,6 +9,7 @@ import HomePage from "./pages/HomePage";
 import ExplorePage from "./pages/ExplorePage";
 import DetailsPage from "./pages/DetailsPage";
 import AdminPage from "./pages/AdminPage";
+import CartPage from "./pages/CartPage";
 import LoginPage from "./pages/LoginPage";
 import RegisterPage from "./pages/RegisterPage";
 import VerifyEmailPage from "./pages/VerifyEmailPage";
@@ -132,14 +133,7 @@ export default function App() {
               </div>
             }
           />
-          <Route
-            path="/cart"
-            element={
-              <div style={{ padding: 20, textAlign: "center" }}>
-                Shopping Cart Page (In Progress)
-              </div>
-            }
-          />
+          <Route path="/cart" element={<CartPage />} />
           <Route
             path="/profile"
             element={

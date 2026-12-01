@@ -13,7 +13,10 @@ test.describe("Shopping cart", () => {
     await expect(page.getByText("2 bookings · 4 tickets")).toBeVisible();
     await expect(page.getByText(/95,98\s*€/)).toBeVisible();
     await expect(page.getByText(/0,99\s*€/)).toBeVisible();
-    await expect(page.getByText(/96,97\s*€/)).toBeVisible();
+    await expect(page.locator(".order-total dd")).toHaveText(/96,97\s*€/);
+    await expect(page.locator(".checkout-total strong")).toHaveText(
+      /96,97\s*€/,
+    );
 
     await expect(
       page.getByRole("button", { name: "Proceed to checkout" }),
@@ -28,7 +31,10 @@ test.describe("Shopping cart", () => {
     await expect(page.getByRole("heading", { name: "Shang-Chi" })).toHaveCount(
       0,
     );
-    await expect(page.getByText(/48,98\s*€/)).toBeVisible();
+    await expect(page.locator(".order-total dd")).toHaveText(/48,98\s*€/);
+    await expect(page.locator(".checkout-total strong")).toHaveText(
+      /48,98\s*€/,
+    );
 
     await page.getByRole("button", { name: "Remove" }).click();
     await expect(

@@ -159,8 +159,7 @@
   padding: 18px;
 }
 
-.order-summary h2,
-.payment-heading h2 {
+.order-summary h2 {
   color: var(--text-main);
   font-size: 17px;
   font-weight: 600;
