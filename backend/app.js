@@ -7,6 +7,7 @@ import { requireAdmin } from "./middleware/requireAdmin.js";
 import { createPaymentRouter } from "./routes/paymentRoutes.js";
 import { createPaymentWebhookRouter } from "./routes/paymentWebhookRoutes.js";
 import { createBookingRouter } from "./routes/bookingRoutes.js";
+import { createInternalMaintenanceRouter } from "./routes/internalMaintenanceRoutes.js";
 
 import {
   getNowShowingMovies,
@@ -49,6 +50,7 @@ app.use(express.json());
 
 app.use(createBookingRouter());
 app.use(createPaymentRouter());
+app.use(createInternalMaintenanceRouter());
 
 app.get("/api/live", (req, res) => {
     res.json({ status: "alive", service: SERVICE_IDENTIFIER });

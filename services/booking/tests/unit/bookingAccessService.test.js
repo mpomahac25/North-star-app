@@ -4,7 +4,7 @@ import {
 
 import {
     assertBookingAccess
-} from "../../services/bookingAccessService.js";
+} from "../../services/bookingLifecycleService.js";
 
 const TOKEN = "A".repeat(43);
 

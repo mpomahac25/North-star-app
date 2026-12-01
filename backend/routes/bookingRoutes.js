@@ -1,27 +1,9 @@
 import express from "express";
-
 import {
-    createPublicBooking,
-    getScreeningSeatAnalysis
-} from "../services/bookingPublicService.js";
-
-import {
-    BookingPersistenceError
-} from "../services/bookingPersistenceService.js";
-
-import {
-    BookingRulesClientError
-} from "../services/bookingRulesClient.js";
-
-import {
-    resolveBookingCustomer
-} from "../services/bookingCustomerService.js";
-
-import {
-    cancelBooking,
-    getCustomerBookings,
-    changeBookingSeats
-} from "../services/bookingManagementService.js";
+    createPublicBooking, getScreeningSeatAnalysis, resolveBookingCustomer,
+    BookingPersistenceError, BookingRulesClientError,
+    cancelBooking, getCustomerBookings, changeBookingSeats
+} from "../services/bookingService.js";
 
 const MAX_TICKET_COUNT = 5010;
 

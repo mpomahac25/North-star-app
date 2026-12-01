@@ -8,7 +8,7 @@ import {
 
 import {
     PaymentStatusError
-} from "../../services/paymentStatusService.js";
+} from "../../services/paymentService.js";
 
 function createTestApp(statusLookup) {
     const app = express();

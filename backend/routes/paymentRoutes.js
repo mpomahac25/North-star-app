@@ -1,20 +1,15 @@
 import express from "express";
 import {
     createCheckoutSessionForBooking,
-    PaymentPreparationError
-} from "../services/paymentService.js";
-import {
+    PaymentPreparationError,
     getCheckoutSessionStatus,
     PaymentStatusError
-} from "../services/paymentStatusService.js";
+} from "../services/paymentService.js";
 
 import {
-    resolveBookingCustomer
-} from "../services/bookingCustomerService.js";
-
-import {
+    resolveBookingCustomer,
     BookingPersistenceError
-} from "../services/bookingPersistenceService.js";
+} from "../services/bookingService.js";
 
 export function createPaymentRouter({
     checkout = createCheckoutSessionForBooking,

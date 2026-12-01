@@ -1,4 +1,5 @@
 import { jest } from "@jest/globals";
+import { planBookingCreation, planBookingCheckout } from "../../../services/booking/services/bookingLifecycleService.js";
 import {
     createHeldBooking,
     preparePersistedBookingCheckout
@@ -28,19 +29,8 @@ function createDependencies(overrides = {}) {
         createSeats: jest.fn(async () => undefined),
         lockCustomer: jest.fn(async () => true),
         countCustomerTickets: jest.fn(async () => 0),
-        createGuestToken: jest.fn(() => "A".repeat(43)),
-
-        quote: jest.fn(async ({ unitPriceCents, seats }) => ({
-            valid: true,
-            currency: "eur",
-            amountCents: unitPriceCents * seats.length,
-            tickets: seats.map(seat => ({
-                row: seat.row,
-                number: seat.number,
-                ticketType: seat.ticketType ?? "adult",
-                discountType: null,
-                priceCents: unitPriceCents
-            }))
+        plan: jest.fn(async details => planBookingCreation(details, {
+            createGuestToken: () => "A".repeat(43)
         })),
         now: () => NOW,
         ...overrides,
@@ -68,7 +58,9 @@ function createCheckoutDependencies(overrides = {}) {
         expireHolds: jest.fn(async () => undefined),
         startCheckout: jest.fn(async () => true),
         now: () => NOW,
-        createId: () => "b37ed126-fd9a-430c-b9e1-0c82fc3a976e",
+        plan: jest.fn(async details => planBookingCheckout(details, {
+            createId: () => "b37ed126-fd9a-430c-b9e1-0c82fc3a976e"
+        })),
         ...overrides
     };
 }
@@ -121,7 +113,7 @@ describe("Persistent booking creation", () => {
             status: 400,
             code: "DUPLICATE_SEAT"
         });
-        expect(dependencies.transaction).not.toHaveBeenCalled();
+        expect(dependencies.createOrder).not.toHaveBeenCalled();
     });
 
     test("creates a booking containing wheelchair spaces", async () => {
@@ -162,7 +154,7 @@ describe("Persistent booking creation", () => {
             code: "INVALID_WHEELCHAIR_SPACE"
         });
 
-        expect(dependencies.transaction).not.toHaveBeenCalled();
+        expect(dependencies.createOrder).not.toHaveBeenCalled();
     });
 
     test("rejects invalid global seat coordinates before writing", async () => {
@@ -187,29 +179,7 @@ describe("Persistent booking creation", () => {
 
     test("persists authoritative discounted prices for a registered customer", async () => {
         const dependencies = createDependencies({
-            countCustomerTickets: jest.fn(async () => 9),
-
-            quote: jest.fn(async () => ({
-                valid: true,
-                currency: "eur",
-                amountCents: 1875,
-                tickets: [
-                    {
-                        row: 3,
-                        number: 25,
-                        ticketType: "child",
-                        discountType: "child",
-                        priceCents: 625
-                    },
-                    {
-                        row: 3,
-                        number: 26,
-                        ticketType: "adult",
-                        discountType: null,
-                        priceCents: 1250
-                    }
-                ]
-            }))
+            countCustomerTickets: jest.fn(async () => 9)
         });
 
         const booking = {
@@ -244,12 +214,12 @@ describe("Persistent booking creation", () => {
                 expect.anything()
             );
 
-        expect(dependencies.quote).toHaveBeenCalledWith({
-            unitPriceCents: 1250,
-            seats: booking.seats,
-            isRegistered: true,
-            previousPaidTicketCount: 9
-        });
+        expect(dependencies.plan).toHaveBeenCalledWith(expect.objectContaining({
+            booking,
+            previousPaidTicketCount: 9,
+            screening: SCREENING,
+            customerExists: true
+        }));
 
         expect(result.amountCents).toBe(1875);
 

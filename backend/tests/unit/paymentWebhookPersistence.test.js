@@ -1,9 +1,7 @@
 import { jest } from "@jest/globals";
 
-import {
-    stageVerifiedStripeEvent,
-    handleStripeWebhook
-} from "../../services/paymentWebhookService.js";
+import { stageVerifiedStripeEvent } from "../../services/paymentPersistenceService.js";
+import { handleStripeWebhook } from "../../services/paymentService.js";
 
 const PAYMENT_ID = "8f3b3e0b-8a1d-4b82-9fd6-2ef79a809a50";
 const CHECKOUT_ID = "b37ed126-fd9a-430c-b9e1-0c82fc3a976e";
@@ -60,7 +58,27 @@ function createStageDependencies({
 
         markProcessed: jest.fn(async () => true),
 
-        queueBookingSync: jest.fn(async () => true)
+        queueBookingSync: jest.fn(async () => true),
+        // The payment microservice decides the outcome; backend persists it.
+        plan: jest.fn(async ({ event: verified, payment }) => {
+            const outcome = verified.eventType === "checkout.session.completed"
+                ? (verified.paymentStatus === "paid" ? "paid" : null)
+                : verified.eventType === "checkout.session.expired" ? "expired"
+                : verified.eventType === "checkout.session.async_payment_failed" ? "failed" : "paid";
+            const shouldUpdate = outcome === "paid"
+                ? payment.status !== "paid"
+                : (outcome === "failed" || outcome === "expired") &&
+                  ["creating", "pending_payment"].includes(payment.status);
+            return {
+                valid: true,
+                outcome,
+                shouldUpdate,
+                needsBookingUpdate: outcome === "paid" ||
+                    ((outcome === "expired" || outcome === "failed") &&
+                     (shouldUpdate || payment.status === outcome)),
+                stripePaymentIntentId: outcome === "paid" ? verified.stripePaymentIntentId : null
+            };
+        })
     };
 
     return {

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import express from "express";
 import request from "supertest";
 import { createBookingRouter } from "../../routes/bookingRoutes.js";
@@ -231,6 +232,9 @@ describe("Booking validation API", () => {
         expect(response.body.seatRows).toHaveLength(10);
 
         expect(response.body.wheelchairSpaces).toHaveLength(10);
+        expect(response.body.wheelchairCapacity).toBe(10);
+        expect(response.body.totalCapacity).toBe(110);
+        expect(response.body.reservedSeats).toEqual([{ row: 1, number: 1 }]);
 
         expect(response.body.newIsolatedSeats).toEqual([
             { row: 1, number: 2 }
@@ -312,50 +316,159 @@ describe("Booking validation API", () => {
         expect(response.body.error.code).toBe("INVALID_TICKET_COUNT");
     });
 
-    test("calculates ticket prices through the internal API", async () => {
+    test("calculates loyalty and child prices within a booking plan", async () => {
         const response = await request(createTestApp())
-            .post("/internal/bookings/pricing/quote")
+            .post("/internal/bookings/create/plan")
             .send({
-                unitPriceCents: 1495,
-                isRegistered: true,
-                previousPaidTicketCount: 9,
-                seats: [
-                    {
-                        row: 3,
-                        number: 25,
-                        ticketType: "adult"
-                    },
-                    {
-                        row: 3,
-                        number: 26,
-                        ticketType: "child"
-                    }
-                ]
+                booking: {
+                    screeningId: 7, email: "registered@example.com", userId: 12,
+                    seats: [
+                        { row: 3, number: 25, ticketType: "adult" },
+                        { row: 3, number: 26, ticketType: "child" }
+                    ]
+                },
+                screening: {
+                    capacity: 100, priceCents: 1495,
+                    startTime: "2026-11-26T18:00:00.000Z"
+                },
+                previousPaidTicketCount: 9, customerExists: true,
+                occupiedSeats: [], now: "2026-11-26T12:00:00.000Z"
             })
             .expect(200);
+        expect(response.body).toMatchObject({ valid: true, amountCents: 1496, currency: "eur" });
+        expect(response.body.tickets).toEqual([
+            { row: 3, number: 25, ticketType: "adult", discountType: "loyalty", priceCents: 748 },
+            { row: 3, number: 26, ticketType: "child", discountType: "child", priceCents: 748 }
+        ]);
+    });
 
+});
+
+describe("Booking lifecycle processing API", () => {
+    const screening = {
+        startTime: "2026-11-26T18:00:00.000Z",
+        capacity: 100,
+        priceCents: 1250
+    };
+    const now = "2026-11-26T12:00:00.000Z";
+
+    test("returns a complete, priced booking operation", async () => {
+        const response = await request(createTestApp())
+            .post("/internal/bookings/create/plan")
+            .send({
+                booking: {
+                    screeningId: 7,
+                    email: "guest@example.com",
+                    seats: [{ row: 3, number: 25 }]
+                },
+                screening,
+                occupiedSeats: [],
+                now
+            })
+            .expect(200);
         expect(response.body).toMatchObject({
             valid: true,
-            unitPriceCents: 1495,
-            amountCents: 1496,
-            currency: "eur"
+            status: "held",
+            amountCents: 1250,
+            currency: "eur",
+            holdExpiresAt: "2026-11-26T12:15:00.000Z"
         });
+        expect(response.body.guestAccessToken).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    });
 
-        expect(response.body.tickets).toEqual([
-            {
-                row: 3,
-                number: 25,
-                ticketType: "adult",
-                discountType: "loyalty",
-                priceCents: 748
+    test("rejects an occupied seat before persistence", async () => {
+        const response = await request(createTestApp())
+            .post("/internal/bookings/create/plan")
+            .send({
+                booking: { screeningId: 7, email: "guest@example.com", seats: [{ row: 3, number: 25 }] },
+                screening,
+                occupiedSeats: [{ row: 3, number: 25 }],
+                now
+            })
+            .expect(409);
+        expect(response.body.error.code).toBe("SEAT_UNAVAILABLE");
+    });
+
+    test("rejects paid booking cancellation", async () => {
+        const response = await request(createTestApp())
+            .post("/internal/bookings/cancellation/validate")
+            .send({ booking: { userId: 12, status: "paid" }, customer: { id: 12 } })
+            .expect(409);
+        expect(response.body.error.code).toBe("PAID_BOOKING_CANNOT_BE_CANCELLED");
+    });
+
+    test("plans post-payment seat changes only for the registered owner", async () => {
+        const payload = {
+            booking: {
+                id: 123, screeningId: 7, email: "registered@example.com",
+                userId: 12, status: "paid"
             },
-            {
-                row: 3,
-                number: 26,
-                ticketType: "child",
-                discountType: "child",
-                priceCents: 748
-            }
-        ]);
+            customer: { id: 12 },
+            selectedSeats: [{ reservationId: 501, row: 4, number: 35 }],
+            activeSeats: [{ id: 501, row: 3, number: 25, ticketType: "adult", discountType: null, priceCents: 1250 }],
+            occupiedSeats: [{ row: 3, number: 25 }],
+            capacity: 100, screeningStartTime: screening.startTime, now
+        };
+        const accepted = await request(createTestApp())
+            .post("/internal/bookings/seats/change/plan")
+            .send(payload).expect(200);
+        expect(accepted.body).toMatchObject({ valid: true, changed: true,
+            tickets: [{ row: 4, number: 35, priceCents: 1250 }]
+        });
+        const rejected = await request(createTestApp())
+            .post("/internal/bookings/seats/change/plan")
+            .send({ ...payload, customer: { id: 13 } }).expect(403);
+        expect(rejected.body.error.code).toBe("BOOKING_ACCESS_DENIED");
+    });
+
+    test("plans a fresh checkout attempt", async () => {
+        const response = await request(createTestApp())
+            .post("/internal/bookings/checkout/plan")
+            .send({
+                booking: { status: "held", holdExpiresAt: "2026-11-26T12:15:00.000Z" },
+                screeningStartTime: screening.startTime,
+                now
+            })
+            .expect(200);
+        expect(response.body.action).toBe("start");
+        expect(response.body.checkoutAttemptId).toMatch(/^[0-9a-f-]{36}$/);
+        expect(response.body.paymentExpiresAt).toBe("2026-11-26T12:10:00.000Z");
+    });
+});
+
+
+describe("Booking access validation API", () => {
+    const token = "A".repeat(43);
+    const guest = {
+        userId: null,
+        guestAccessTokenHash: createHash("sha256").update(token).digest("hex")
+    };
+
+    test("accepts the registered booking owner", async () => {
+        const response = await request(createTestApp())
+            .post("/internal/bookings/access/validate")
+            .send({ booking: { userId: 12 }, customer: { id: 12 } })
+            .expect(200);
+        expect(response.body).toEqual({ valid: true });
+    });
+
+    test("rejects another registered customer", async () => {
+        const response = await request(createTestApp())
+            .post("/internal/bookings/access/validate")
+            .send({ booking: { userId: 12 }, customer: { id: 15 } })
+            .expect(403);
+        expect(response.body.error.code).toBe("BOOKING_ACCESS_DENIED");
+    });
+
+    test("accepts guest token and rejects an invalid guest token", async () => {
+        await request(createTestApp())
+            .post("/internal/bookings/access/validate")
+            .send({ booking: guest, guestToken: token })
+            .expect(200);
+        const response = await request(createTestApp())
+            .post("/internal/bookings/access/validate")
+            .send({ booking: guest, guestToken: "B".repeat(43) })
+            .expect(403);
+        expect(response.body.error.code).toBe("BOOKING_ACCESS_DENIED");
     });
 });

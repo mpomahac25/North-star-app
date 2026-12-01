@@ -2,7 +2,7 @@ import { jest } from "@jest/globals";
 
 import {
     getCheckoutSessionStatus
-} from "../../services/paymentStatusService.js";
+} from "../../services/paymentService.js";
 
 const SESSION_ID = "cs_test_123";
 

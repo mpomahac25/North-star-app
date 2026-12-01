@@ -1,9 +1,10 @@
 import { jest } from "@jest/globals";
+import { validateBookingCancellation } from "../../../services/booking/services/bookingLifecycleService.js";
 
 import {
     cancelBooking,
     getCustomerBookings
-} from "../../services/bookingManagementService.js";
+} from "../../services/bookingPersistenceService.js";
 
 const BOOKING = {
     id: 123,
@@ -22,6 +23,7 @@ function dependencies(overrides = {}) {
         lockCustomer: jest.fn(async () => true),
         transaction: jest.fn(async operation => operation({})),
         cancel: jest.fn(async () => true),
+        validate: jest.fn(async details => validateBookingCancellation(details)),
         ...overrides
     };
 }

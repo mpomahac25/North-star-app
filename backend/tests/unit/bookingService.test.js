@@ -2,25 +2,23 @@ import { jest } from "@jest/globals";
 
 import {
     getScreeningSeatAnalysis
-} from "../../services/bookingPublicService.js";
+} from "../../services/bookingService.js";
 
 describe("Screening seating analysis orchestration", () => {
     test("uses database availability as the source of truth", async () => {
         const availability = {
             screeningId: 7,
             capacity: 100,
-            wheelchairCapacity: 10,
-            totalCapacity: 110,
             occupiedSeats: [
                 { row: 5, number: 46 }
-            ],
-            reservedSeats: [
-                { row: 1, number: 1 }
             ]
         };
 
         const analysis = {
             valid: true,
+            wheelchairCapacity: 10,
+            totalCapacity: 110,
+            reservedSeats: [{ row: 1, number: 1 }],
             seatRows: [],
             wheelchairSpaces: [],
             suggestedSeats: [

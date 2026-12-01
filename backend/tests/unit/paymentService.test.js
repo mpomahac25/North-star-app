@@ -23,6 +23,7 @@ const DETAILS = {
 function createDependencies() {
     return {
         findBooking: jest.fn(async () => BOOKING),
+        validateAccess: jest.fn(async () => ({ valid: true })),
         validateCheckout: jest.fn(async () => ({ valid: true })),
         prepare: jest.fn(async () => DETAILS),
         customer: { id: 12 },
@@ -89,6 +90,9 @@ describe("Persistent payment preparation", () => {
         });
 
         dependencies.customer = null;
+        dependencies.validateAccess.mockRejectedValue(
+            new BookingRulesClientError(403, "BOOKING_ACCESS_DENIED", "The customer cannot access this booking.")
+        );
 
         await expect(
             prepareBookingForPayment(123, dependencies)
@@ -97,6 +101,11 @@ describe("Persistent payment preparation", () => {
             code: "BOOKING_ACCESS_DENIED"
         });
 
+        expect(dependencies.validateAccess).toHaveBeenCalledWith({
+            booking: expect.objectContaining({ id: 123, userId: null }),
+            customer: null,
+            guestToken: null
+        }, expect.objectContaining({ request: expect.any(Function), bookingUrl: expect.any(String) }));
         expect(dependencies.prepare).not.toHaveBeenCalled();
     });
 });

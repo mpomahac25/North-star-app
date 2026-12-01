@@ -3,7 +3,7 @@ import express from "express";
 import {
     handleStripeWebhook,
     PaymentWebhookError
-} from "../services/paymentWebhookService.js";
+} from "../services/paymentService.js";
 
 export function createPaymentWebhookRouter({
     handle = handleStripeWebhook

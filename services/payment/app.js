@@ -6,9 +6,10 @@
  */
 
 import express from 'express';
-import { createStripeRouter } from './routes/stripeRoutes.js';
 import { createStripeWebhookRouter } from './routes/stripeWebhookRoutes.js';
 import { createStripeLifecycleRouter } from "./routes/stripeLifecycleRoutes.js";
+import { createPaymentWorkflowRouter } from "./routes/paymentWorkflowRoutes.js";
+import { createPaymentWebhookWorkflowRouter } from "./routes/paymentWebhookWorkflowRoutes.js";
 
 const app = express();
 const SERVICE_IDENTIFIER = 'payment';
@@ -31,7 +32,8 @@ app.get('/api/health', (req, res) => {
     });
 });
 
-app.use(createStripeRouter());
 app.use(createStripeLifecycleRouter());
+app.use(createPaymentWorkflowRouter());
+app.use(createPaymentWebhookWorkflowRouter());
 
 export default app;

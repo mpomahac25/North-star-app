@@ -1,4 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { planBookingCreation, planBookingCheckout } from "../../../services/booking/services/bookingLifecycleService.js";
+import bookingApp from "../../../services/booking/app.js";
+import { planBookingCreation as planCreationOverHttp, planBookingSeatChange as planSeatChangeOverHttp } from "../../services/bookingRulesClient.js";
 import { readFile } from "node:fs/promises";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, test } from "@jest/globals";
@@ -12,7 +15,7 @@ import {
     replaceBookingSeats
 } from "../../dao/booking/bookingWriteDao.js";
 import {
-    createHeldBooking,
+    createHeldBooking, changeBookingSeats,
     preparePersistedBookingCheckout
 } from "../../services/bookingPersistenceService.js";
 
@@ -33,7 +36,7 @@ let schemaCreated = false;
 
 const transaction = operation => withBookingTransaction(operation, databasePool);
 
-async function testPricing({ unitPriceCents, seats }) {
+function testPricing({ unitPriceCents, seats }) {
     return {
         valid: true,
         currency: "eur",
@@ -75,7 +78,7 @@ async function seedScreening() {
 function createBooking(screeningId, email, seats = [{ row: 3, number: 25 }], now = Date.now()) {
     return createHeldBooking({ screeningId, email, seats }, {
         transaction,
-        quote: testPricing,
+        plan: details => planBookingCreation(details, { calculatePricing: testPricing }),
         now: () => now
     });
 }
@@ -84,8 +87,21 @@ function prepareCheckout(bookingId, now) {
     return preparePersistedBookingCheckout(bookingId, {
         transaction,
         findBooking: id => findBookingById(id, databasePool),
+        plan: details => planBookingCheckout(details),
         now: () => now
     });
+}
+
+
+async function withLiveBookingService(operation) {
+    const server = await new Promise(resolve => {
+        const instance = bookingApp.listen(0, "127.0.0.1", () => resolve(instance));
+    });
+    try {
+        return await operation(`http://127.0.0.1:${server.address().port}`);
+    } finally {
+        await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+    }
 }
 
 describe("Persistent booking lifecycle with PostgreSQL", () => {
@@ -213,7 +229,7 @@ describe("Persistent booking lifecycle with PostgreSQL", () => {
             seats: [{ row: 3, number: 25 }]
         }, {
             transaction,
-            quote: testPricing,
+            plan: details => planBookingCreation(details, { calculatePricing: testPricing }),
             createSeats: async (details, client) => {
                 await insertBookingSeats(details, client);
                 throw new Error("Simulated post-insert failure");
@@ -322,7 +338,7 @@ describe("Persistent booking lifecycle with PostgreSQL", () => {
         }, {
             transaction,
 
-            quote: async () => ({
+            plan: details => planBookingCreation(details, { calculatePricing: () => ({
                 valid: true,
                 currency: "eur",
                 amountCents: 1875,
@@ -342,7 +358,7 @@ describe("Persistent booking lifecycle with PostgreSQL", () => {
                         priceCents: 625
                     }
                 ]
-            })
+            }) })
         });
 
         const result = await databasePool.query(
@@ -467,4 +483,70 @@ describe("Persistent booking lifecycle with PostgreSQL", () => {
         expect(persistedBooking.amountCents)
             .toBe(booking.amountCents);
     });
+    test("booking microservice HTTP decisions are committed to PostgreSQL by the backend", async () => {
+        await withLiveBookingService(async bookingUrl => {
+            const screeningId = await seedScreening();
+            const email = `${randomUUID()}@example.test`;
+            const result = await createHeldBooking({
+                screeningId, email,
+                seats: [{ row: 3, number: 25 }]
+            }, {
+                transaction,
+                plan: details => planCreationOverHttp(details, { bookingUrl })
+            });
+            expect(result).toMatchObject({ amountCents: 1250, status: "held" });
+            const stored = await findBookingById(result.bookingId, databasePool);
+            expect(stored).toMatchObject({ screeningId, status: "held", amountCents: 1250 });
+            expect(await listOccupiedSeatsForScreening(screeningId, databasePool))
+                .toEqual([{ row: 3, number: 25 }]);
+        });
+    });
+
+    test("a paid registered customer moves seats through the booking microservice without changing the sale", async () => {
+        await withLiveBookingService(async bookingUrl => {
+            const screeningId = await seedScreening();
+            const email = `${randomUUID()}@example.test`;
+            const user = await databasePool.query(
+                "INSERT INTO users (username, email, password_hash) VALUES ($1, $2, 'unused') RETURNING id",
+                [`user-${randomUUID()}`, email]
+            );
+            const userId = user.rows[0].id;
+            const order = await createHeldBooking({
+                screeningId, email, userId,
+                seats: [{ row: 3, number: 25 }]
+            }, {
+                transaction,
+                plan: details => planCreationOverHttp(details, { bookingUrl })
+            });
+            const checkout = await prepareCheckout(order.bookingId, Date.now());
+            expect(await transaction(client => updateBookingPaymentResult({
+                bookingId: order.bookingId,
+                checkoutAttemptId: checkout.checkoutAttemptId,
+                expectedStatus: "pending_payment", status: "paid"
+            }, client))).toBe(true);
+            const original = (await listBookingSeats(order.bookingId, databasePool))
+                .find(seat => seat.releasedAt === null);
+            const changed = await changeBookingSeats(order.bookingId, [{
+                reservationId: original.id, row: 4, number: 35
+            }], { customer: { id: userId } }, {
+                transaction,
+                findBooking: id => findBookingById(id, databasePool),
+                plan: details => planSeatChangeOverHttp(details, { bookingUrl })
+            });
+            expect(changed).toMatchObject({ status: "paid", amountCents: order.amountCents,
+                seats: [{ row: 4, number: 35, priceCents: original.priceCents }]
+            });
+            const allSeats = await listBookingSeats(order.bookingId, databasePool);
+            expect(allSeats).toHaveLength(2);
+            expect(allSeats.find(seat => seat.id === original.id)).toMatchObject({ status: "moved" });
+            expect(allSeats.find(seat => seat.releasedAt === null)).toMatchObject({
+                row: 4, number: 35, status: "paid", priceCents: original.priceCents
+            });
+            const persisted = await findBookingById(order.bookingId, databasePool);
+            expect(persisted).toMatchObject({ status: "paid", amountCents: order.amountCents });
+            expect(await listOccupiedSeatsForScreening(screeningId, databasePool))
+                .toEqual([{ row: 4, number: 35 }]);
+        });
+    });
+
 });

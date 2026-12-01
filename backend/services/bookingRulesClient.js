@@ -58,6 +58,10 @@ export function validateBookingPaymentResult(details, options = {}) {
     return callBookingRule("/internal/bookings/payment-result/validate", details, options);
 }
 
+export function validateBookingAccess(details, options = {}) {
+    return callBookingRule("/internal/bookings/access/validate", details, options);
+}
+
 export async function analyzeScreeningSeats(details, options = {}) {
     const result = await callBookingRule(
         "/internal/bookings/seating/analyze",
@@ -66,6 +70,10 @@ export async function analyzeScreeningSeats(details, options = {}) {
     );
 
     if (
+        !Number.isSafeInteger(result.wheelchairCapacity) ||
+        result.wheelchairCapacity < 0 ||
+        result.totalCapacity !== details.capacity + result.wheelchairCapacity ||
+        !Array.isArray(result.reservedSeats) ||
         !Array.isArray(result.seatRows) ||
         !Array.isArray(result.wheelchairSpaces) ||
         !Array.isArray(result.suggestedSeats) ||
@@ -82,61 +90,77 @@ export async function analyzeScreeningSeats(details, options = {}) {
     return result;
 }
 
-export async function quoteBookingPrices(details, options = {}) {
-    const result = await callBookingRule(
-        "/internal/bookings/pricing/quote",
-        details,
-        options
-    );
+function invalidPlan(message = "The booking service returned an invalid operation.") {
+    throw new BookingRulesClientError(502, "INVALID_BOOKING_RESPONSE", message);
+}
 
+export async function planBookingCreation(details, options = {}) {
+    const result = await callBookingRule("/internal/bookings/create/plan", details, options);
+    const source = details.booking;
     if (
+        !source || !["checkout", "pay_later"].includes(result.mode) ||
+        result.mode !== (source.mode ?? "checkout") ||
+        result.status !== (result.mode === "checkout" ? "held" : "reserved") ||
+        typeof result.email !== "string" || result.email !== source.email.trim() ||
         result.currency !== "eur" ||
-        !Array.isArray(result.tickets) ||
-        result.tickets.length !== details.seats.length ||
-        !Number.isSafeInteger(result.amountCents) ||
-        result.amountCents < 1
-    ) {
-        throw new BookingRulesClientError(
-            502,
-            "INVALID_PRICING_RESPONSE",
-            "The booking service returned invalid pricing."
-        );
-    }
-
+        !Number.isSafeInteger(result.amountCents) || result.amountCents < 50 ||
+        !Array.isArray(result.tickets) || result.tickets.length !== source.seats.length ||
+        (result.mode === "checkout" && (!Number.isFinite(Date.parse(result.holdExpiresAt)) || result.reservationExpiresAt !== null)) ||
+        (result.mode === "pay_later" && (result.holdExpiresAt !== null || !Number.isFinite(Date.parse(result.reservationExpiresAt)))) ||
+        (source.userId == null && (typeof result.guestAccessToken !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(result.guestAccessToken))) ||
+        (source.userId != null && result.guestAccessToken !== null)
+    ) invalidPlan();
     let total = 0;
-
     for (let index = 0; index < result.tickets.length; index++) {
         const ticket = result.tickets[index];
-        const requested = details.seats[index];
-
+        const requested = source.seats[index];
         if (
-            ticket.row !== requested.row ||
-            ticket.number !== requested.number ||
+            ticket.row !== requested.row || ticket.number !== requested.number ||
             ticket.ticketType !== (requested.ticketType ?? "adult") ||
             !["adult", "child"].includes(ticket.ticketType) ||
             ![null, "child", "loyalty"].includes(ticket.discountType) ||
-            (ticket.discountType === "child" && ticket.ticketType !== "child") ||
-            (ticket.discountType === "loyalty" && ticket.ticketType !== "adult") ||
-            !Number.isSafeInteger(ticket.priceCents) ||
-            ticket.priceCents < 1
-        ) {
-            throw new BookingRulesClientError(
-                502,
-                "INVALID_PRICING_RESPONSE",
-                "The booking service returned invalid ticket prices."
-            );
-        }
-
+            !Number.isSafeInteger(ticket.priceCents) || ticket.priceCents < 1
+        ) invalidPlan();
         total += ticket.priceCents;
     }
+    if (total !== result.amountCents) invalidPlan();
+    return result;
+}
 
-    if (total !== result.amountCents) {
-        throw new BookingRulesClientError(
-            502,
-            "INVALID_PRICING_RESPONSE",
-            "The booking total does not match the ticket prices."
-        );
+export async function planBookingCheckout(details, options = {}) {
+    const result = await callBookingRule("/internal/bookings/checkout/plan", details, options);
+    if (
+        !["start", "reuse"].includes(result.action) ||
+        typeof result.checkoutAttemptId !== "string" ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(result.checkoutAttemptId) ||
+        !Number.isFinite(Date.parse(result.paymentExpiresAt)) ||
+        (result.action === "reuse" && result.checkoutAttemptId !== details.booking.checkoutAttemptId)
+    ) invalidPlan();
+    return result;
+}
+
+export function validateBookingCancellation(details, options = {}) {
+    return callBookingRule("/internal/bookings/cancellation/validate", details, options);
+}
+
+export async function planBookingSeatChange(details, options = {}) {
+    const result = await callBookingRule("/internal/bookings/seats/change/plan", details, options);
+    if (
+        typeof result.changed !== "boolean" ||
+        !Array.isArray(result.tickets) ||
+        result.tickets.length !== details.selectedSeats.length
+    ) invalidPlan();
+    const previous = new Map(details.activeSeats.map(seat => [seat.id, seat]));
+    for (let index = 0; index < result.tickets.length; index++) {
+        const expected = details.selectedSeats[index];
+        const old = previous.get(expected.reservationId);
+        const ticket = result.tickets[index];
+        if (
+            !old || ticket.row !== expected.row || ticket.number !== expected.number ||
+            ticket.priceCents !== old.priceCents ||
+            ticket.ticketType !== old.ticketType ||
+            ticket.discountType !== old.discountType
+        ) invalidPlan();
     }
-
     return result;
 }

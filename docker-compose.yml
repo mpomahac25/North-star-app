@@ -120,11 +120,12 @@ services:
 
     environment:
       BOOKING_PORT: ${BOOKING_PORT:-3002}
+      BACKEND_URL: http://backend:${BACKEND_PORT:-3001}
 
-    # Wait until database migrations complete.
+    # Booking expiration requests require the backend persistence API.
     depends_on:
-      flyway:
-        condition: service_completed_successfully
+      backend:
+        condition: service_healthy
 
   # Login microservice
   login:
@@ -165,15 +166,16 @@ services:
 
     environment:
       PAYMENT_PORT: ${PAYMENT_PORT:-3004}
+      BACKEND_URL: http://backend:${BACKEND_PORT:-3001}
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
       STRIPE_SUCCESS_URL: ${STRIPE_SUCCESS_URL:-}
       STRIPE_CANCEL_URL: ${STRIPE_CANCEL_URL:-}
 
-    # Wait until database migrations complete.
+    # Payment reconciliation requests require the backend persistence API.
     depends_on:
-      flyway:
-        condition: service_completed_successfully
+      backend:
+        condition: service_healthy
 
   # Movies microservice
   movies:

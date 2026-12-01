@@ -6,17 +6,27 @@ import {
     validatePaymentTransition,
     analyzeSeatMap
 } from "../services/bookingRules.js";
-
 import {
-    calculateTicketPrices
-} from "../services/pricingRules.js";
+    planBookingCreation,
+    planBookingCheckout,
+    validateBookingCancellation,
+    planSeatChange,
+    assertBookingAccess
+} from "../services/bookingLifecycleService.js";
 
 export function createBookingRouter({
     validateCreation = validateBookingCreation,
     validateCheckout = validateCheckoutEligibility,
     validatePayment = validatePaymentTransition,
     analyzeSeating = analyzeSeatMap,
-    calculatePricing = calculateTicketPrices
+    planCreation = planBookingCreation,
+    planCheckout = planBookingCheckout,
+    validateCancellation = validateBookingCancellation,
+    planSeatChanges = planSeatChange,
+    validateAccess = ({ booking, customer = null, guestToken = null } = {}) => {
+        assertBookingAccess(booking, { customer, guestToken });
+        return { valid: true };
+    }
 } = {}) {
     const router = express.Router();
 
@@ -26,58 +36,37 @@ export function createBookingRouter({
                 error: { code: error.code, message: error.message }
             });
         }
-
-        console.error("Booking validation failed:", error);
-
+        console.error("Booking processing failed:", error);
         return res.status(500).json({
             error: {
                 code: "BOOKING_SERVICE_ERROR",
-                message: "The booking request could not be validated."
+                message: "The booking request could not be processed."
             }
         });
     }
 
-    router.post("/internal/bookings/validate", (req, res) => {
-        try {
-            return res.json(validateCreation(req.body));
-        } catch (error) {
-            return handleError(res, error);
-        }
-    });
+    function post(path, handler) {
+        router.post(path, (req, res) => {
+            try {
+                return res.json(handler(req.body));
+            } catch (error) {
+                return handleError(res, error);
+            }
+        });
+    }
 
-    router.post("/internal/bookings/checkout/validate", (req, res) => {
-        try {
-            return res.json(validateCheckout(req.body));
-        } catch (error) {
-            return handleError(res, error);
-        }
-    });
+    // Internal endpoints used by backend coordination.
+    post("/internal/bookings/validate", validateCreation);
+    post("/internal/bookings/checkout/validate", validateCheckout);
+    post("/internal/bookings/payment-result/validate", validatePayment);
+    post("/internal/bookings/seating/analyze", analyzeSeating);
 
-    router.post("/internal/bookings/payment-result/validate", (req, res) => {
-        try {
-            return res.json(validatePayment(req.body));
-        } catch (error) {
-            return handleError(res, error);
-        }
-    });
-
-    router.post("/internal/bookings/seating/analyze", (req, res) => {
-        try {
-            const result = analyzeSeating(req.body);
-
-            return res.json(result);
-        } catch (error) {
-            return handleError(res, error);
-        }
-    });
-
-    router.post("/internal/bookings/pricing/quote", (req, res) => {
-        try {
-            return res.json(calculatePricing(req.body));
-        } catch (error) {
-            return handleError(res, error);
-        }
-    });
+    // Complete booking decisions. Backend owns reads, locks and atomic writes.
+    post("/internal/bookings/create/plan", planCreation);
+    post("/internal/bookings/checkout/plan", planCheckout);
+    post("/internal/bookings/cancellation/validate", validateCancellation);
+    post("/internal/bookings/seats/change/plan", planSeatChanges);
+    post("/internal/bookings/access/validate", validateAccess);
 
     return router;
 }

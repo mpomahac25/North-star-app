@@ -1,3 +1,16 @@
+import { listPendingBookingPaymentSync } from "../dao/payment/paymentReadDao.js";
+import {
+    markStripeWebhookProcessed, markStripeWebhookFailed,
+    markBookingPaymentSynced, markBookingPaymentSyncFailed
+} from "../dao/payment/paymentWriteDao.js";
+import { synchronizeBookingPayment } from "./bookingPersistenceService.js";
+import {
+    PaymentStatusError, getCheckoutSessionStatus,
+    PaymentWebhookError, stageVerifiedStripeEvent
+} from "./paymentPersistenceService.js";
+
+export { PaymentStatusError, getCheckoutSessionStatus, PaymentWebhookError };
+
 import {
     findPaymentById,
     listPaymentsByBookingId
@@ -15,12 +28,15 @@ import {
 } from './bookingPersistenceService.js';
 import {
     BookingRulesClientError,
-    validateBookingCheckout
+    validateBookingCheckout,
+    validateBookingAccess
 } from './bookingRulesClient.js';
 
 import {
-    assertBookingAccess
-} from "./bookingAccessService.js";
+    PaymentWorkflowClientError,
+    planPaymentAttemptRequest,
+    executePaymentCheckoutRequest
+} from './paymentClient.js';
 
 export class PaymentPreparationError extends Error {
     constructor(status, code, message) {
@@ -31,11 +47,11 @@ export class PaymentPreparationError extends Error {
 }
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const ACTIVE_PAYMENT_STATUSES = new Set(['creating', 'pending_payment']);
 
 export async function prepareBookingForPayment(bookingId, {
     findBooking = findBookingById,
     validateCheckout = validateBookingCheckout,
+    validateAccess = validateBookingAccess,
     prepare = preparePersistedBookingCheckout,
     request = fetch,
     bookingUrl = process.env.BOOKING_URL || 'http://localhost:3002',
@@ -53,19 +69,11 @@ export async function prepareBookingForPayment(bookingId, {
     }
 
     try {
-        assertBookingAccess(booking, {
-            customer,
-            guestToken
-        });
+        await validateAccess({ booking, customer, guestToken }, { request, bookingUrl });
     } catch (error) {
-        if (error instanceof BookingPersistenceError) {
-            throw new PaymentPreparationError(
-                error.status,
-                error.code,
-                error.message
-            );
+        if (error instanceof BookingRulesClientError) {
+            throw new PaymentPreparationError(error.status, error.code, error.message);
         }
-
         throw error;
     }
 
@@ -87,7 +95,10 @@ export async function prepareBookingForPayment(bookingId, {
     try {
         data = await prepare(bookingId);
     } catch (error) {
-        if (error instanceof BookingPersistenceError) {
+        if (
+            error instanceof BookingPersistenceError ||
+            error instanceof BookingRulesClientError
+        ) {
             throw new PaymentPreparationError(error.status, error.code, error.message);
         }
         throw error;
@@ -115,55 +126,40 @@ export async function prepareBookingForPayment(bookingId, {
     };
 }
 
-async function findReusablePayment(details) {
-    const attempts = await listPaymentsByBookingId(details.bookingId);
-
-    if (attempts.some(attempt => attempt.status === 'paid')) {
-        throw new PaymentPreparationError(409, 'BOOKING_ALREADY_PAID', 'The booking has already been paid.');
-    }
-
-    const existing = attempts.find(attempt => attempt.checkoutAttemptId === details.checkoutAttemptId);
-
-    if (existing) {
-        if (
-            existing.amountCents !== details.amountCents ||
-            existing.currency !== details.currency ||
-            new Date(existing.expiresAt).getTime() !== Date.parse(details.paymentExpiresAt)
-        ) {
-            throw new PaymentPreparationError(409, 'PAYMENT_DETAILS_CHANGED', 'The checkout attempt has different payment details.');
-        }
-
-        if (!ACTIVE_PAYMENT_STATUSES.has(existing.status)) {
-            throw new PaymentPreparationError(409, 'PAYMENT_ATTEMPT_FINISHED', 'The checkout attempt is no longer active.');
-        }
-
-        return existing;
-    }
-
-    if (attempts.some(attempt => ACTIVE_PAYMENT_STATUSES.has(attempt.status))) {
-        throw new PaymentPreparationError(409, 'ACTIVE_PAYMENT_EXISTS', 'The booking already has an active payment attempt.');
-    }
-
-    return null;
-}
-
+// Backend: authorize the customer, obtain a booking-approved payment window,
+// collect payment records, and execute persistence instructions from the
+// payment microservice. All payment decisions and Stripe work run there.
 export async function preparePaymentAttempt(bookingId, options = {}) {
     const details = await prepareBookingForPayment(bookingId, options);
-    const currentTime = options.now?.() ?? Date.now();
+    const plan = options.plan ?? planPaymentAttemptRequest;
+    const clientOptions = {
+        request: options.request ?? fetch,
+        paymentUrl: options.paymentUrl ?? process.env.PAYMENT_URL ?? 'http://localhost:3004'
+    };
 
-    if (Date.parse(details.paymentExpiresAt) <= currentTime) {
-        throw new PaymentPreparationError(409, 'PAYMENT_WINDOW_EXPIRED', 'The payment window has expired.');
+    async function getPlan() {
+        const attempts = await listPaymentsByBookingId(details.bookingId);
+        try {
+            return await plan(details, attempts, clientOptions);
+        } catch (error) {
+            if (error instanceof PaymentWorkflowClientError) {
+                throw new PaymentPreparationError(error.status, error.code, error.message);
+            }
+            throw error;
+        }
     }
 
-    const existing = await findReusablePayment(details);
-
-    if (existing) {
+    let decision = await getPlan();
+    if (decision.action === 'reuse') {
         return {
             ...details,
-            paymentId: existing.id,
-            status: existing.status,
+            paymentId: decision.paymentId,
+            status: decision.status,
             reused: true
         };
+    }
+    if (decision.action !== 'create') {
+        throw new PaymentPreparationError(502, 'INVALID_PAYMENT_SERVICE_RESPONSE', 'Invalid payment instruction.');
     }
 
     try {
@@ -174,84 +170,43 @@ export async function preparePaymentAttempt(bookingId, options = {}) {
             currency: details.currency,
             expiresAt: details.paymentExpiresAt
         });
-
         if (paymentId === null) {
             throw new PaymentPreparationError(409, 'BOOKING_NOT_PAYABLE', 'The booking is no longer available for payment.');
         }
-
-        return {
-            ...details,
-            paymentId,
-            status: 'creating',
-            reused: false
-        };
+        return { ...details, paymentId, status: 'creating', reused: false };
     } catch (error) {
-        if (error.code !== '23505') {
-            throw error;
-        }
-
-        const concurrentAttempt = await findReusablePayment(details);
-
-        if (concurrentAttempt) {
+        if (error.code !== '23505') throw error;
+        // Another request may have written the same checkout attempt. The
+        // payment microservice decides whether the new state is reusable.
+        decision = await getPlan();
+        if (decision.action === 'reuse') {
             return {
                 ...details,
-                paymentId: concurrentAttempt.id,
-                status: concurrentAttempt.status,
+                paymentId: decision.paymentId,
+                status: decision.status,
                 reused: true
             };
         }
-
         throw new PaymentPreparationError(409, 'PAYMENT_CONFLICT', 'A conflicting payment attempt already exists.');
     }
 }
 
 export async function createCheckoutSessionForBooking(bookingId, options = {}) {
     const attempt = await preparePaymentAttempt(bookingId, options);
-    const now = options.now ?? Date.now;
+    const readPayment = options.findPayment ?? findPaymentById;
+    const storeSession = options.storeSession ?? storeCheckoutSession;
+    const execute = options.execute ?? executePaymentCheckoutRequest;
+    const clientOptions = {
+        request: options.request ?? fetch,
+        paymentUrl: options.paymentUrl ?? process.env.PAYMENT_URL ?? 'http://localhost:3004'
+    };
 
-    function checkoutResult(sessionId, checkoutUrl, reused) {
-        if (Date.parse(attempt.paymentExpiresAt) <= now()) {
-            throw new PaymentPreparationError(409, 'PAYMENT_WINDOW_EXPIRED', 'The payment window has expired.');
-        }
-
-        return {
-            bookingId: attempt.bookingId,
-            paymentId: attempt.paymentId,
-            stripeSessionId: sessionId,
-            checkoutUrl,
-            status: 'pending_payment',
-            paymentExpiresAt: attempt.paymentExpiresAt,
-            reused
-        };
+    const payment = await readPayment(attempt.paymentId);
+    if (!payment || payment.id !== attempt.paymentId) {
+        throw new PaymentPreparationError(409, 'PAYMENT_STATE_CHANGED', 'The payment record is no longer available.');
     }
-
-    function existingCheckoutResult(payment) {
-        if (
-            !payment || payment.status !== 'pending_payment' ||
-            payment.checkoutAttemptId !== attempt.checkoutAttemptId ||
-            !payment.stripeSessionId || !payment.stripeCheckoutUrl
-        ) {
-            throw new PaymentPreparationError(409, 'PAYMENT_STATE_CHANGED', 'The payment is no longer available for Checkout.');
-        }
-
-        return checkoutResult(payment.stripeSessionId, payment.stripeCheckoutUrl, true);
-    }
-
-    if (attempt.status === 'pending_payment') {
-        const payment = await findPaymentById(attempt.paymentId);
-        return existingCheckoutResult(payment);
-    }
-
-    if (attempt.status !== 'creating') {
-        throw new PaymentPreparationError(409, 'PAYMENT_STATE_CHANGED', 'The payment cannot proceed to Checkout.');
-    }
-
-    const paymentUrl = options.paymentUrl || process.env.PAYMENT_URL || 'http://localhost:3004';
-    const request = options.request ?? fetch;
-
-    const payload = {
+    const details = {
         bookingId: attempt.bookingId,
-        paymentId: attempt.paymentId,
         checkoutAttemptId: attempt.checkoutAttemptId,
         email: attempt.email,
         amountCents: attempt.amountCents,
@@ -259,59 +214,205 @@ export async function createCheckoutSessionForBooking(bookingId, options = {}) {
         paymentExpiresAt: attempt.paymentExpiresAt
     };
 
-    let response;
-
+    let result;
     try {
-        response = await request(new URL('/internal/stripe/checkout', paymentUrl), {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload),
-            signal: AbortSignal.timeout(12000)
-        });
-    } catch {
-        throw new PaymentPreparationError(502, 'PAYMENT_SERVICE_UNAVAILABLE', 'The payment service could not be reached.');
-    }
-
-    let session;
-
-    try {
-        session = await response.json();
-    } catch {
-        throw new PaymentPreparationError(502, 'INVALID_PAYMENT_SERVICE_RESPONSE', 'The payment service returned an invalid response.');
-    }
-
-    if (!response.ok) {
-        if (response.status === 409 && session?.error?.code === 'PAYMENT_WINDOW_EXPIRED') {
-            throw new PaymentPreparationError(409, 'PAYMENT_WINDOW_EXPIRED', 'The payment window has expired.');
+        result = await execute(details, payment, clientOptions);
+    } catch (error) {
+        if (error instanceof PaymentWorkflowClientError) {
+            throw new PaymentPreparationError(error.status, error.code, error.message);
         }
-
-        throw new PaymentPreparationError(502, 'STRIPE_CHECKOUT_FAILED', 'The payment service could not create Checkout.');
+        throw error;
     }
-
-    if (
-        session?.bookingId !== attempt.bookingId ||
-        session?.paymentId !== attempt.paymentId ||
-        session?.checkoutAttemptId !== attempt.checkoutAttemptId ||
-        typeof session.stripeSessionId !== 'string' ||
-        !session.stripeSessionId.startsWith('cs_') ||
-        typeof session.checkoutUrl !== 'string' ||
-        !session.checkoutUrl.startsWith('https://')
-    ) {
+    if (result.bookingId !== details.bookingId || result.paymentId !== payment.id ||
+        result.checkoutAttemptId !== details.checkoutAttemptId || result.paymentExpiresAt !== details.paymentExpiresAt ||
+        result.status !== 'pending_payment' || typeof result.reused !== 'boolean' ||
+        typeof result.stripeSessionId !== 'string' || !result.stripeSessionId.startsWith('cs_') ||
+        typeof result.checkoutUrl !== 'string' || !result.checkoutUrl.startsWith('https://')) {
         throw new PaymentPreparationError(502, 'INVALID_PAYMENT_SERVICE_RESPONSE', 'The payment service returned unexpected Checkout information.');
     }
 
-    const stored = await storeCheckoutSession(attempt.paymentId, session.stripeSessionId, session.checkoutUrl);
+    const publicResult = ({ valid, checkoutAttemptId, ...session }) => session;
+    if (result.reused) return publicResult(result);
 
-    if (!stored) {
-        const existing = await findPaymentById(attempt.paymentId);
-        const result = existingCheckoutResult(existing);
+    const stored = await storeSession(payment.id, result.stripeSessionId, result.checkoutUrl);
+    if (stored) return publicResult(result);
 
-        if (result.stripeSessionId !== session.stripeSessionId || result.checkoutUrl !== session.checkoutUrl) {
-            throw new PaymentPreparationError(409, 'PAYMENT_STATE_CHANGED', 'A different Checkout Session is already associated with this payment.');
-        }
+    // Another request may have saved the same Stripe Session. The database
+    // state, not a second payment decision, determines if that write was safe.
+    const concurrent = await readPayment(payment.id);
+    if (concurrent?.status === 'pending_payment' &&
+        concurrent.checkoutAttemptId === attempt.checkoutAttemptId &&
+        concurrent.stripeSessionId === result.stripeSessionId &&
+        concurrent.stripeCheckoutUrl === result.checkoutUrl) {
+        return { ...publicResult(result), reused: true };
+    }
+    throw new PaymentPreparationError(409, 'PAYMENT_STATE_CHANGED', 'A different Checkout Session is already associated with this payment.');
+}
 
-        return result;
+
+export async function handleStripeWebhook(
+    rawBody,
+    signature,
+    {
+        request = fetch,
+        paymentUrl = process.env.PAYMENT_URL || "http://localhost:3004",
+        bookingUrl = process.env.BOOKING_URL || "http://localhost:3002",
+        stage = stageVerifiedStripeEvent,
+        markProcessed = markStripeWebhookProcessed,
+        markFailed = markStripeWebhookFailed,
+        markBookingSync = markBookingPaymentSynced,
+        synchronizeBooking = synchronizeBookingPayment,
+    } = {}
+) {
+    if (
+        !Buffer.isBuffer(rawBody) ||
+        rawBody.length === 0 ||
+        typeof signature !== "string" ||
+        !signature
+    ) {
+        throw new PaymentWebhookError(
+            400,
+            "INVALID_WEBHOOK_REQUEST",
+            "A signed webhook payload is required."
+        );
     }
 
-    return checkoutResult(session.stripeSessionId, session.checkoutUrl, false);
+    let verificationResponse;
+
+    try {
+        verificationResponse = await request(
+            new URL("/internal/stripe/webhooks/verify", paymentUrl),
+            {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    "Stripe-Signature": signature
+                },
+                body: rawBody,
+                signal: AbortSignal.timeout(5000)
+            }
+        );
+    } catch {
+        throw new PaymentWebhookError(
+            503,
+            "PAYMENT_SERVICE_UNAVAILABLE",
+            "Webhook verification is temporarily unavailable."
+        );
+    }
+
+    if (!verificationResponse.ok) {
+        if (verificationResponse.status === 400) {
+            throw new PaymentWebhookError(
+                400,
+                "INVALID_STRIPE_WEBHOOK",
+                "Stripe webhook verification failed."
+            );
+        }
+
+        throw new PaymentWebhookError(
+            503,
+            "WEBHOOK_VERIFICATION_UNAVAILABLE",
+            "Webhook verification could not be completed."
+        );
+    }
+
+    let event;
+
+    try {
+        event = await verificationResponse.json();
+    } catch {
+        throw new PaymentWebhookError(
+            503,
+            "INVALID_VERIFICATION_RESPONSE",
+            "The payment service returned an invalid response."
+        );
+    }
+
+    if (event?.ignored === true) {
+        return {
+            received: true,
+            ignored: true
+        };
+    }
+
+    const staged = await stage(event);
+
+    if (staged.alreadyProcessed || !staged.needsBookingUpdate) {
+        return {
+            received: true,
+            duplicate: staged.alreadyProcessed
+        };
+    }
+
+    try {
+        await synchronizeBooking(
+            {
+                bookingId: staged.bookingId,
+                checkoutAttemptId: staged.checkoutAttemptId,
+                status: staged.bookingStatus
+            },
+            {
+                request,
+                bookingUrl
+            }
+        );
+
+        const synchronized = await markBookingSync(
+            staged.paymentId,
+            staged.bookingStatus
+        );
+
+        if (!synchronized) {
+            throw new Error(
+                "Booking synchronization state changed during processing."
+            );
+        }
+
+        await markProcessed(event.eventId);
+    } catch (error) {
+        try {
+            await markFailed(event.eventId, error.message);
+        } catch (markError) {
+            console.error(
+                "Could not record webhook processing failure:",
+                markError
+            );
+        }
+
+        throw new PaymentWebhookError(
+            503,
+            "BOOKING_SYNCHRONIZATION_FAILED",
+            "Payment was recorded, but booking synchronization is incomplete."
+        );
+    }
+
+    return {
+        received: true,
+        duplicate: false
+    };
+}
+
+// Coordination between the payment outbox and the booking service stays in the backend.
+export async function synchronizePendingBookingPayment(entry, {
+    listPending = listPendingBookingPaymentSync,
+    synchronize = synchronizeBookingPayment,
+    markSynced = markBookingPaymentSynced,
+    markFailed = markBookingPaymentSyncFailed
+} = {}) {
+    const pending = await listPending(100);
+    const current = pending.find(item =>
+        item.paymentId === entry?.paymentId &&
+        item.bookingId === entry.bookingId &&
+        item.checkoutAttemptId === entry.checkoutAttemptId &&
+        item.status === entry.status);
+    if (!current) return false;
+    try {
+        await synchronize(current);
+        const marked = await markSynced(current.paymentId, current.status);
+        if (!marked) throw new Error("Booking synchronization state changed.");
+        return true;
+    } catch (error) {
+        await markFailed(current.paymentId, current.status, error.message);
+        throw error;
+    }
 }

@@ -373,6 +373,9 @@ export function analyzeSeatMap({
 
     return {
         valid: true,
+        wheelchairCapacity: WHEELCHAIR_CAPACITY,
+        totalCapacity,
+        reservedSeats: [{ row: 1, number: 1 }],
         seatRows,
         wheelchairSpaces,
         suggestedSeats,

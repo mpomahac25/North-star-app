@@ -90,7 +90,7 @@ function createDeployment(component) {
     const port = getPort(component);
     const version = getVersion(component);
 
-    const usesDatabase = !["frontend", "login"].includes(component.name);
+    const usesDatabase = component.name === "backend";
 
     const environment = {
         [component.portVariable]: String(port),
@@ -119,6 +119,11 @@ function createDeployment(component) {
         environment.LOGIN_SERVICE_URL = `http://login:${getPort(login)}`;
         environment.BOOKING_URL = `http://booking:${getPort(booking)}`;
         environment.PAYMENT_URL = `http://payment:${getPort(payment)}`;
+    }
+
+    if (component.name === "booking" || component.name === "payment") {
+        const backend = components.find((item) => item.name === "backend");
+        environment.BACKEND_URL = `http://backend:${getPort(backend)}`;
     }
 
     if (component.name === "login") {

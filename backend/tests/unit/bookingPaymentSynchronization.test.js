@@ -1,5 +1,5 @@
 import { jest } from "@jest/globals";
-import { synchronizeBookingPayment } from "../../services/bookingPaymentService.js";
+import { synchronizeBookingPayment } from "../../services/bookingPersistenceService.js";
 
 const CHECKOUT_ID = "b37ed126-fd9a-430c-b9e1-0c82fc3a976e";
 const DETAILS = { bookingId: 123, checkoutAttemptId: CHECKOUT_ID, status: "paid" };

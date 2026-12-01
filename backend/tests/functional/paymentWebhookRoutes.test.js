@@ -8,7 +8,7 @@ import {
 
 import {
     PaymentWebhookError
-} from "../../services/paymentWebhookService.js";
+} from "../../services/paymentService.js";
 
 function createTestApp(handle) {
     const app = express();

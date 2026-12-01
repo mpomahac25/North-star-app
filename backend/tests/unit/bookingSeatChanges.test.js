@@ -1,8 +1,9 @@
 import { jest } from "@jest/globals";
+import { planSeatChange } from "../../../services/booking/services/bookingLifecycleService.js";
 
 import {
     changeBookingSeats
-} from "../../services/bookingManagementService.js";
+} from "../../services/bookingPersistenceService.js";
 
 const BOOKING = {
     id: 123,
@@ -60,7 +61,7 @@ function dependencies(overrides = {}) {
             { row: 3, number: 26 }
         ]),
 
-        validate: jest.fn(async () => ({ valid: true })),
+        plan: jest.fn(async details => planSeatChange(details)),
 
         replaceSeats: jest.fn(async () => undefined),
 
@@ -165,27 +166,38 @@ describe("Booking seat changes", () => {
         expect(deps.transaction).not.toHaveBeenCalled();
     });
 
-    test("rejects changes to paid bookings", async () => {
-        const paid = {
-            ...BOOKING,
+    test("allows registered owners to change paid seats without changing payment amounts", async () => {
+        const paid = { ...BOOKING, status: "paid" };
+        const moved = SEATS.map((seat, index) => ({
+            ...seat,
+            id: 503 + index,
+            row: 4,
+            number: 35 + index,
             status: "paid"
-        };
-
+        }));
         const deps = dependencies({
             findBooking: jest.fn(async () => paid),
-            lockBooking: jest.fn(async () => paid)
+            lockBooking: jest.fn(async () => paid),
+            listSeats: jest.fn().mockResolvedValueOnce(SEATS).mockResolvedValueOnce(moved)
         });
 
-        await expect(changeBookingSeats(
-            123,
-            SELECTION,
-            { customer: { id: 12 } },
-            deps
-        )).rejects.toMatchObject({
-            status: 409,
-            code: "BOOKING_NOT_MODIFIABLE"
-        });
+        const result = await changeBookingSeats(123, SELECTION, { customer: { id: 12 } }, deps);
+        expect(result).toMatchObject({ status: "paid", amountCents: 1300, currency: "eur" });
+        expect(deps.replaceSeats).toHaveBeenCalledWith(
+            expect.objectContaining({ bookingId: 123, status: "paid", tickets: expect.any(Array) }),
+            expect.anything()
+        );
+    });
 
+    test("rejects changes to a completed paid screening", async () => {
+        const paid = { ...BOOKING, status: "paid" };
+        const deps = dependencies({
+            findBooking: jest.fn(async () => paid),
+            lockBooking: jest.fn(async () => paid),
+            now: () => Date.parse("2026-12-10T18:00:00Z")
+        });
+        await expect(changeBookingSeats(123, SELECTION, { customer: { id: 12 } }, deps))
+            .rejects.toMatchObject({ status: 409, code: "SCREENING_STARTED" });
         expect(deps.replaceSeats).not.toHaveBeenCalled();
     });
 
