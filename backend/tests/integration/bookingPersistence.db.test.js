@@ -79,7 +79,8 @@ describe("Persistent booking lifecycle with PostgreSQL", () => {
         for (const migrationName of [
             "V001__initial_schema.sql",
             "V002__payment.sql",
-            "V009__booking_persistence.sql"
+            "V010__booking_persistence.sql",
+            "V011__wheelchair_spaces.sql"
         ]) {
             const sql = await readFile(
                 new URL(`../../../db/migrations/${migrationName}`, import.meta.url),
@@ -140,6 +141,45 @@ describe("Persistent booking lifecycle with PostgreSQL", () => {
         });
         expect(await listOccupiedSeatsForScreening(screeningId, databasePool))
             .toEqual([{ row: 3, number: 5 }]);
+    });
+
+    test("wheelchair spaces are booked independently and cannot be double-booked", async () => {
+        const screeningId = await seedScreening();
+
+        const first = await createBooking(
+            screeningId,
+            `${randomUUID()}@example.test`,
+            [{ row: 0, number: 1 }]
+        );
+
+        const second = await createBooking(
+            screeningId,
+            `${randomUUID()}@example.test`,
+            [{ row: 0, number: 2 }]
+        );
+
+        expect(first.bookingId).not.toBe(second.bookingId);
+
+        const occupied = await listOccupiedSeatsForScreening(
+            screeningId,
+            databasePool
+        );
+
+        expect(occupied).toEqual([
+            { row: 0, number: 1 },
+            { row: 0, number: 2 }
+        ]);
+
+        await expect(
+            createBooking(
+                screeningId,
+                `${randomUUID()}@example.test`,
+                [{ row: 0, number: 1 }]
+            )
+        ).rejects.toMatchObject({
+            status: 409,
+            code: "SEAT_UNAVAILABLE"
+        });
     });
 
     test("rolls back both the order and seats after a write failure", async () => {

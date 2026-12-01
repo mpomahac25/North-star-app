@@ -49,6 +49,71 @@ describe("Booking validation API", () => {
         expect(response.body.error.code).toBe("INVALID_SEATS");
     });
 
+    test("accepts valid wheelchair spaces", async () => {
+        const response = await request(createTestApp())
+            .post("/internal/bookings/validate")
+            .send({
+                ...BOOKING,
+                seats: [
+                    { row: 0, number: 1 },
+                    { row: 0, number: 10 },
+                    { row: 3, number: 5 }
+                ]
+            })
+            .expect(200);
+
+        expect(response.body).toEqual({ valid: true });
+    });
+
+    test("rejects nonexistent wheelchair spaces", async () => {
+        const response = await request(createTestApp())
+            .post("/internal/bookings/validate")
+            .send({
+                ...BOOKING,
+                seats: [
+                    { row: 0, number: 11 }
+                ]
+            })
+            .expect(400);
+
+        expect(response.body.error.code).toBe(
+            "INVALID_WHEELCHAIR_SPACE"
+        );
+    });
+
+    test("rejects negative wheelchair identifiers", async () => {
+        const response = await request(createTestApp())
+            .post("/internal/bookings/validate")
+            .send({
+                ...BOOKING,
+                seats: [
+                    { row: 0, number: -1 }
+                ]
+            })
+            .expect(400);
+
+        expect(response.body.error.code).toBe(
+            "INVALID_SEATS"
+        );
+    });
+
+    test("rejects duplicate wheelchair spaces", async () => {
+        const response = await request(createTestApp())
+            .post("/internal/bookings/validate")
+            .send({
+                ...BOOKING,
+                seats: [
+                    { row: 0, number: 3 },
+                    { row: 0, number: 3 }
+                ]
+            })
+            .expect(400);
+
+        expect(response.body.error.code).toBe(
+            "DUPLICATE_SEATS"
+        );
+    });
+
     test("allows Checkout near the original hold deadline", async () => {
         const response = await request(createTestApp())
             .post("/internal/bookings/checkout/validate")

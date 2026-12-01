@@ -100,6 +100,47 @@ describe("Persistent booking creation", () => {
         });
         expect(dependencies.transaction).not.toHaveBeenCalled();
     });
+
+    test("creates a booking containing wheelchair spaces", async () => {
+        const dependencies = createDependencies();
+
+        const booking = {
+            ...BOOKING,
+            seats: [
+                { row: 0, number: 1 },
+                { row: 0, number: 2 },
+                { row: 3, number: 5 }
+            ]
+        };
+
+        const result = await createHeldBooking(
+            booking,
+            dependencies
+        );
+
+        expect(result.seats).toEqual(booking.seats);
+        expect(result.amountCents).toBe(3750);
+
+        expect(dependencies.createSeats).toHaveBeenCalledTimes(1);
+    });
+
+    test("rejects invalid wheelchair spaces before persistence", async () => {
+        const dependencies = createDependencies();
+
+        await expect(
+            createHeldBooking({
+                ...BOOKING,
+                seats: [
+                    { row: 0, number: 11 }
+                ]
+            }, dependencies)
+        ).rejects.toMatchObject({
+            status: 400,
+            code: "INVALID_WHEELCHAIR_SPACE"
+        });
+
+        expect(dependencies.transaction).not.toHaveBeenCalled();
+    });
 });
 
 describe("Persistent Checkout preparation", () => {
