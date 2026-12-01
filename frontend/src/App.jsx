@@ -14,6 +14,9 @@ import LoginPage from "./pages/LoginPage";
 import RegisterPage from "./pages/RegisterPage";
 import VerifyEmailPage from "./pages/VerifyEmailPage";
 import SelectSeatsPage from "./pages/SelectSeatsPage";
+import CheckoutPage from "./pages/CheckoutPage";
+import PaymentSuccessPage from "./pages/PaymentSuccessPage";
+import PaymentCancelPage from "./pages/PaymentCancelPage";
 import TopNav from "./components/layout/TopNav";
 import BottomNav from "./components/layout/BottomNav";
 
@@ -126,11 +129,11 @@ export default function App() {
             element={<RegisterPage onAuthenticated={handleAuthenticated} />}
           />
           <Route path="/verify-email" element={<VerifyEmailPage />} />
-          <Route
-            path="/seats/:id"
-            element={<SelectSeatsPage />}
-          />
+          <Route path="/seats/:id" element={<SelectSeatsPage />} />
           <Route path="/cart" element={<CartPage />} />
+          <Route path="/checkout" element={<CheckoutPage />} />
+          <Route path="/checkout/success" element={<PaymentSuccessPage />} />
+          <Route path="/checkout/cancel" element={<PaymentCancelPage />} />
           <Route
             path="/profile"
             element={
