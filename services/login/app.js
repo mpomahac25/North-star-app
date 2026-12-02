@@ -8,6 +8,7 @@
 import express from "express";
 import { createGoogleAuthHandlers } from "./oauth/oauthHandler.js";
 import { createPasswordAuthHandlers } from "./passwordAuthHandlers.js";
+import { createProfileAuthHandlers } from "./profileAuthHandlers.js";
 
 const app = express();
 const SERVICE_IDENTIFIER = "login";
@@ -30,6 +31,7 @@ app.get("/api/health", (req, res) => {
 
 const googleAuth = createGoogleAuthHandlers();
 const passwordAuth = createPasswordAuthHandlers();
+const profileAuth = createProfileAuthHandlers();
 
 function isSameOriginRequest(req) {
   const frontendUrl = process.env.FRONTEND_URL?.trim();
@@ -52,6 +54,30 @@ app.post("/api/auth/register", passwordAuth.register);
 app.post("/api/auth/login", passwordAuth.login);
 app.post("/api/auth/verify-email", passwordAuth.verifyEmail);
 app.post("/api/auth/resend-verification", passwordAuth.resendVerification);
+app.patch("/api/auth/profile", (req, res, next) => {
+  if (!isSameOriginRequest(req)) {
+    return res
+      .status(403)
+      .json({ error: "Request origin could not be verified." });
+  }
+  return profileAuth.updateProfile(req, res, next);
+});
+app.post("/api/auth/email-change", (req, res, next) => {
+  if (!isSameOriginRequest(req)) {
+    return res
+      .status(403)
+      .json({ error: "Request origin could not be verified." });
+  }
+  return profileAuth.requestEmailChange(req, res, next);
+});
+app.post("/api/auth/email-change/confirm", (req, res, next) => {
+  if (!isSameOriginRequest(req)) {
+    return res
+      .status(403)
+      .json({ error: "Request origin could not be verified." });
+  }
+  return profileAuth.confirmEmailChange(req, res, next);
+});
 app.get("/api/auth/me", googleAuth.me);
 app.post(
   "/api/auth/logout",

@@ -4,7 +4,7 @@ import CartCountBadge from "./CartCountBadge";
 import { useCartTicketCount } from "../../utils/useCartTicketCount";
 import "./BottomNav.css";
 
-export default function BottomNav({ isAdmin }) {
+export default function BottomNav({ isAdmin, isLoggedIn }) {
   const cartTicketCount = useCartTicketCount();
 
   return (
@@ -62,7 +62,10 @@ export default function BottomNav({ isAdmin }) {
         </NavLink>
       )}
 
-      <NavLink to="/profile" className="nav-link-wrapper">
+      <NavLink
+        to={isLoggedIn ? "/profile" : "/login"}
+        className="nav-link-wrapper"
+      >
         {({ isActive }) => (
           <div className={`nav-item ${isActive ? "active" : ""}`}>
             <User size={20} fill={isActive ? "currentColor" : "none"} />

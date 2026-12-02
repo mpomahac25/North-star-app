@@ -31,6 +31,17 @@ export class VerificationEmailDeliveryError extends Error {
   }
 }
 
+export class EmailChangeDeliveryError extends Error {
+  constructor() {
+    super("Email change confirmation could not be sent.");
+    this.name = "EmailChangeDeliveryError";
+    this.status = 503;
+    this.publicCode = "EMAIL_CHANGE_EMAIL_FAILED";
+    this.publicMessage =
+      "The confirmation email could not be sent. Please try again.";
+  }
+}
+
 export function assertEmailConfigured() {
   const missingKeys = REQUIRED_ENV_KEYS.filter(
     (key) => !process.env[key]?.trim(),
@@ -118,31 +129,7 @@ function createRawEmail({ to, fromName, fromEmail, subject, text, html }) {
   return encodeBase64Url(message);
 }
 
-export async function sendVerificationEmail({ to, username, verificationUrl }) {
-  const greetingName = username || "there";
-  const safeGreetingName = escapeHtml(greetingName);
-  const safeVerificationUrl = escapeHtml(verificationUrl);
-  const text = [
-    `Hi ${greetingName},`,
-    "",
-    "Thanks for creating a Rio Theaters account.",
-    "Verify your email address by opening this link:",
-    "",
-    verificationUrl,
-    "",
-    "This link expires in 24 hours.",
-    "",
-    "If you did not create this account, you can ignore this email.",
-  ].join("\n");
-  const html = [
-    `<p>Hi ${safeGreetingName},</p>`,
-    "<p>Thanks for creating a Rio Theaters account.</p>",
-    "<p>Verify your email address by clicking the link below:</p>",
-    `<p><a href="${safeVerificationUrl}">Verify email address</a></p>`,
-    "<p>This link expires in 24 hours.</p>",
-    "<p>If you did not create this account, you can ignore this email.</p>",
-  ].join("");
-
+async function deliverEmail({ to, subject, text, html }, createDeliveryError) {
   try {
     const gmail = createGmailClient();
     const fromName =
@@ -153,7 +140,7 @@ export async function sendVerificationEmail({ to, username, verificationUrl }) {
       to,
       fromName: `"${fromName}"`,
       fromEmail: process.env.GMAIL_SENDER_EMAIL,
-      subject: "Verify your Rio Theaters account",
+      subject,
       text,
       html,
     });
@@ -167,9 +154,81 @@ export async function sendVerificationEmail({ to, username, verificationUrl }) {
     const errorName = error instanceof Error ? error.name : "UnknownError";
     console.error(
       Number.isInteger(status)
-        ? `Gmail verification email failed with HTTP ${status}.`
-        : `Gmail verification email failed (${errorName}).`,
+        ? `Gmail email delivery failed with HTTP ${status}.`
+        : `Gmail email delivery failed (${errorName}).`,
     );
-    throw new VerificationEmailDeliveryError();
+    throw createDeliveryError();
   }
+}
+
+export async function sendVerificationEmail({ to, username, verificationUrl }) {
+  const greetingName = username || "there";
+  const safeGreetingName = escapeHtml(greetingName);
+  const safeVerificationUrl = escapeHtml(verificationUrl);
+
+  await deliverEmail(
+    {
+      to,
+      subject: "Verify your Rio Theaters account",
+      text: [
+        `Hi ${greetingName},`,
+        "",
+        "Thanks for creating a Rio Theaters account.",
+        "Verify your email address by opening this link:",
+        "",
+        verificationUrl,
+        "",
+        "This link expires in 24 hours.",
+        "",
+        "If you did not create this account, you can ignore this email.",
+      ].join("\n"),
+      html: [
+        `<p>Hi ${safeGreetingName},</p>`,
+        "<p>Thanks for creating a Rio Theaters account.</p>",
+        "<p>Verify your email address by clicking the link below:</p>",
+        `<p><a href="${safeVerificationUrl}">Verify email address</a></p>`,
+        "<p>This link expires in 24 hours.</p>",
+        "<p>If you did not create this account, you can ignore this email.</p>",
+      ].join(""),
+    },
+    () => new VerificationEmailDeliveryError(),
+  );
+}
+
+export async function sendEmailChangeConfirmation({
+  to,
+  username,
+  verificationUrl,
+}) {
+  const greetingName = username || "there";
+  const safeGreetingName = escapeHtml(greetingName);
+  const safeVerificationUrl = escapeHtml(verificationUrl);
+
+  await deliverEmail(
+    {
+      to,
+      subject: "Confirm your Rio Theaters email change",
+      text: [
+        `Hi ${greetingName},`,
+        "",
+        "We received a request to change your Rio Theaters account email.",
+        "Confirm the new address by opening this link:",
+        "",
+        verificationUrl,
+        "",
+        "This link expires in 24 hours.",
+        "",
+        "If you did not request this change, you can ignore this email.",
+      ].join("\n"),
+      html: [
+        `<p>Hi ${safeGreetingName},</p>`,
+        "<p>We received a request to change your Rio Theaters account email.</p>",
+        "<p>Confirm the new address by clicking the link below:</p>",
+        `<p><a href="${safeVerificationUrl}">Confirm email change</a></p>`,
+        "<p>This link expires in 24 hours.</p>",
+        "<p>If you did not request this change, you can ignore this email.</p>",
+      ].join(""),
+    },
+    () => new EmailChangeDeliveryError(),
+  );
 }
