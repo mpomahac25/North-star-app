@@ -33,7 +33,7 @@ test.describe("Header authentication controls", () => {
     await expect(page.locator(".desktop-greeting")).toHaveCount(0);
   });
 
-  test("shows the nickname in the header and welcome greeting, then signs out", async ({
+  test("shows the nickname and signs out from the profile page", async ({
     page,
   }) => {
     await page.route("**/api/auth/me", (route) =>
@@ -43,8 +43,10 @@ test.describe("Header authentication controls", () => {
         body: JSON.stringify({
           user: {
             id: 23,
-            username: "google_user",
+            username: "google_123456",
             email: "viewer@example.test",
+            displayName: "Rio Viewer",
+            emailVerified: true,
           },
         }),
       }),
@@ -63,16 +65,112 @@ test.describe("Header authentication controls", () => {
     await page.goto("/");
 
     const header = page.locator(".top-nav-right");
-    await expect(header.getByText("viewer", { exact: true })).toBeVisible();
+    await expect(header.getByText("Rio Viewer", { exact: true })).toBeVisible();
     await expect(page.locator(".desktop-greeting .username")).toHaveText(
-      "viewer",
+      "Rio Viewer",
     );
-    await header.getByRole("button", { name: "Sign out" }).click();
+    await page.goto("/profile");
+    await expect(
+      page.getByRole("heading", { name: "Profile & settings" }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Sign out" }).click();
     const logoutDialog = page.getByRole("dialog", { name: "Sign out?" });
     await expect(logoutDialog).toBeVisible();
     await logoutDialog.getByRole("button", { name: "Sign out" }).click();
     await expect(header.getByRole("link", { name: "Sign in" })).toBeVisible();
     await expect(page.locator(".desktop-greeting")).toHaveCount(0);
+  });
+
+  test("protects the profile and supports editing profile details", async ({
+    page,
+  }) => {
+    let profileUpdateBody;
+    let emailChangeBody;
+    await page.route("**/api/auth/me", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          user: {
+            id: 24,
+            username: "viewer",
+            email: "viewer@example.test",
+            displayName: "Rio Viewer",
+            emailVerified: true,
+            isAdmin: false,
+          },
+        }),
+      }),
+    );
+    await page.route("**/api/auth/profile", (route) => {
+      profileUpdateBody = route.request().postDataJSON();
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          user: {
+            id: 24,
+            username: "viewer",
+            email: "viewer@example.test",
+            displayName: "Updated Viewer",
+            emailVerified: true,
+            isAdmin: false,
+          },
+        }),
+      });
+    });
+    await page.route("**/api/auth/email-change", (route) => {
+      emailChangeBody = route.request().postDataJSON();
+      return route.fulfill({
+        status: 202,
+        contentType: "application/json",
+        body: JSON.stringify({
+          message: "Confirmation sent.",
+          pendingEmail: "new-viewer@example.test",
+        }),
+      });
+    });
+
+    await page.goto("/profile");
+    await expect(
+      page.getByRole("heading", { name: "Profile & settings" }),
+    ).toBeVisible();
+    await expect(page.getByLabel("Display name")).toBeDisabled();
+    await page.getByRole("button", { name: "Edit nickname" }).click();
+    await expect(page.getByLabel("Display name")).toBeEnabled();
+    await page.getByLabel("Display name").fill("Updated Viewer");
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await expect(page.getByRole("status")).toContainText(
+      "Your display name has been updated.",
+    );
+    await expect(page.getByLabel("Display name")).toBeDisabled();
+    expect(profileUpdateBody).toEqual({ displayName: "Updated Viewer" });
+
+    await page.getByLabel("New email address").fill("new-viewer@example.test");
+    await page.getByRole("button", { name: "Send confirmation" }).click();
+    await expect(page.getByRole("status")).toContainText(
+      "A confirmation link was sent to new-viewer@example.test",
+    );
+    expect(emailChangeBody).toEqual({ newEmail: "new-viewer@example.test" });
+  });
+
+  test("redirects signed-out visitors from the profile to sign in", async ({
+    page,
+  }) => {
+    await page.route("**/api/auth/me", (route) =>
+      route.fulfill({
+        status: 401,
+        contentType: "application/json",
+        body: JSON.stringify({ error: "Authentication required." }),
+      }),
+    );
+
+    await page.goto("/profile");
+
+    await expect(page).toHaveURL(/\/login$/);
+    await expect(
+      page.getByRole("heading", { name: "Sign in to Rio" }),
+    ).toBeVisible();
   });
 
   test("keeps login and registration as separate routes with Google sign-in", async ({

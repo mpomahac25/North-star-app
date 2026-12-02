@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   BrowserRouter as Router,
   Routes,
@@ -17,6 +17,7 @@ import SelectSeatsPage from "./pages/SelectSeatsPage";
 import CheckoutPage from "./pages/CheckoutPage";
 import PaymentSuccessPage from "./pages/PaymentSuccessPage";
 import PaymentCancelPage from "./pages/PaymentCancelPage";
+import ProfilePage from "./pages/ProfilePage";
 import TopNav from "./components/layout/TopNav";
 import BottomNav from "./components/layout/BottomNav";
 
@@ -71,17 +72,18 @@ export default function App() {
       if (!response.ok) throw new Error("Could not sign out.");
       setUser(null);
       setAuthState("signed-out");
+      return true;
     } catch {
-      setAuthState("unavailable");
+      return false;
     } finally {
       setLogoutPending(false);
     }
   };
 
-  const handleAuthenticated = (authenticatedUser) => {
+  const handleAuthenticated = useCallback((authenticatedUser) => {
     setUser(authenticatedUser);
     setAuthState("signed-in");
-  };
+  }, []);
 
   return (
     <Router>
@@ -91,8 +93,6 @@ export default function App() {
         authState={authState}
         isLoggedIn={isLoggedIn}
         isAdmin={isAdmin}
-        logoutPending={logoutPending}
-        onLogout={handleLogout}
       />
       <main>
         <Routes>
@@ -128,7 +128,10 @@ export default function App() {
             path="/register"
             element={<RegisterPage onAuthenticated={handleAuthenticated} />}
           />
-          <Route path="/verify-email" element={<VerifyEmailPage />} />
+          <Route
+            path="/verify-email"
+            element={<VerifyEmailPage onUserUpdated={handleAuthenticated} />}
+          />
           <Route path="/seats/:id" element={<SelectSeatsPage />} />
           <Route path="/cart" element={<CartPage />} />
           <Route path="/checkout" element={<CheckoutPage />} />
@@ -137,14 +140,30 @@ export default function App() {
           <Route
             path="/profile"
             element={
-              <div style={{ padding: 20, textAlign: "center" }}>
-                Profile Page (In Progress)
-              </div>
+              authState === "checking" ? (
+                <div style={{ padding: 20, textAlign: "center" }} role="status">
+                  Checking profile…
+                </div>
+              ) : authState === "signed-out" ? (
+                <Navigate to="/login" replace />
+              ) : authState === "unavailable" ? (
+                <div style={{ padding: 20, textAlign: "center" }} role="alert">
+                  Profile is unavailable because sign-in status could not be
+                  checked. Please try again.
+                </div>
+              ) : (
+                <ProfilePage
+                  user={user}
+                  onUserUpdated={handleAuthenticated}
+                  onLogout={handleLogout}
+                  logoutPending={logoutPending}
+                />
+              )
             }
           />
         </Routes>
       </main>
-      <BottomNav isAdmin={isAdmin} />
+      <BottomNav isAdmin={isAdmin} isLoggedIn={isLoggedIn} />
     </Router>
   );
 }

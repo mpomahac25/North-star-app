@@ -241,6 +241,112 @@ export function createInternalAuthRouter(authService) {
     }
   });
 
+  router.patch("/profile", async (req, res, next) => {
+    const sessionToken = req.get("x-session-token");
+    const { displayName } = req.body ?? {};
+    if (
+      !sessionToken ||
+      sessionToken.length > 256 ||
+      typeof displayName !== "string" ||
+      !displayName.trim() ||
+      displayName.trim().length > 50
+    ) {
+      return res.status(400).json({
+        error: "A valid session and display name are required.",
+      });
+    }
+
+    try {
+      const user = await authService.updateDisplayName({
+        sessionToken,
+        displayName: displayName.trim(),
+      });
+      return res.json({ user });
+    } catch (error) {
+      if (error.status === 401) {
+        return res.status(401).json({ error: error.message });
+      }
+      return next(error);
+    }
+  });
+
+  router.post("/email-change-requests", async (req, res, next) => {
+    const sessionToken = req.get("x-session-token");
+    const { newEmail, tokenHash, expiresAt } = req.body ?? {};
+    if (
+      !sessionToken ||
+      sessionToken.length > 256 ||
+      typeof newEmail !== "string" ||
+      newEmail.trim().length > 255 ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newEmail.trim()) ||
+      typeof tokenHash !== "string" ||
+      !/^[a-f0-9]{64}$/.test(tokenHash) ||
+      typeof expiresAt !== "string" ||
+      !Number.isFinite(Date.parse(expiresAt)) ||
+      Date.parse(expiresAt) <= Date.now()
+    ) {
+      return res.status(400).json({
+        error:
+          "A valid new email, session, and future token expiry are required.",
+      });
+    }
+
+    try {
+      const user = await authService.requestEmailChange({
+        sessionToken,
+        newEmail: newEmail.trim(),
+        tokenHash,
+        expiresAt,
+      });
+      return res.status(202).json({ user });
+    } catch (error) {
+      if ([401, 409, 429].includes(error.status)) {
+        return res.status(error.status).json({ error: error.message });
+      }
+      return next(error);
+    }
+  });
+
+  router.post("/email-change-requests/cancel", async (req, res, next) => {
+    const { userId, tokenHash } = req.body ?? {};
+    if (
+      !Number.isSafeInteger(userId) ||
+      userId < 1 ||
+      typeof tokenHash !== "string" ||
+      !/^[a-f0-9]{64}$/.test(tokenHash)
+    ) {
+      return res
+        .status(400)
+        .json({ error: "A valid user and request token are required." });
+    }
+
+    try {
+      await authService.cancelEmailChange({ userId, tokenHash });
+      return res.status(204).end();
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  router.post("/email-change-confirmation", async (req, res, next) => {
+    const { tokenHash } = req.body ?? {};
+    if (typeof tokenHash !== "string" || !/^[a-f0-9]{64}$/.test(tokenHash)) {
+      return res
+        .status(400)
+        .json({ error: "A valid email confirmation token is required." });
+    }
+
+    try {
+      await authService.confirmEmailChange(tokenHash);
+      return res.status(204).end();
+    } catch (error) {
+      if ([400, 409].includes(error.status)) {
+        return res.status(error.status).json({ error: error.message });
+      }
+      return next(error);
+    }
+  });
+
   router.post("/sessions", async (req, res, next) => {
     const { userId, previousToken } = req.body ?? {};
     if (

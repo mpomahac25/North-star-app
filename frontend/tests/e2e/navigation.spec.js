@@ -52,6 +52,16 @@ async function mockSignedInUser(page) {
   );
 }
 
+async function mockSignedOutUser(page) {
+  await page.route("**/api/auth/me", (route) =>
+    route.fulfill({
+      status: 401,
+      contentType: "application/json",
+      body: JSON.stringify({ error: "Not authenticated." }),
+    }),
+  );
+}
+
 test.describe("Navigation", () => {
   test("Desktop navigation works", async ({ page }) => {
     await page.setViewportSize({
@@ -92,6 +102,7 @@ test.describe("Navigation", () => {
   });
 
   test("Mobile navigation works", async ({ page }) => {
+    await mockSignedOutUser(page);
     await page.setViewportSize({
       width: 390,
       height: 844,
@@ -114,9 +125,8 @@ test.describe("Navigation", () => {
 
     await navigation.getByRole("link", { name: "Profile" }).click();
 
-    await expect(page).toHaveURL(/\/profile$/);
-
-    await expect(page.getByText("Profile Page (In Progress)")).toBeVisible();
+    await expect(page).toHaveURL(/\/login$/);
+    await expect(page.getByLabel("Username or email")).toBeVisible();
 
     await navigation.getByRole("link", { name: "Home" }).click();
 
@@ -124,6 +134,28 @@ test.describe("Navigation", () => {
 
     await expect(
       page.getByRole("heading", { name: "Featured Movies" }),
+    ).toBeVisible();
+  });
+
+  test("Authenticated mobile profile navigation opens the profile page", async ({
+    page,
+  }) => {
+    await mockSignedInUser(page);
+    await page.setViewportSize({
+      width: 390,
+      height: 844,
+    });
+
+    await page.goto("/");
+    const profileLink = page
+      .locator(".bottom-nav")
+      .getByRole("link", { name: "Profile" });
+    await expect(profileLink).toHaveAttribute("href", "/profile");
+    await profileLink.click();
+
+    await expect(page).toHaveURL(/\/profile$/);
+    await expect(
+      page.getByRole("heading", { name: "Profile & settings" }),
     ).toBeVisible();
   });
 

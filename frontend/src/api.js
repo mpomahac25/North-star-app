@@ -252,6 +252,33 @@ export async function fetchScreeningSeats(screeningId) {
   return apiRequest(`/api/screenings/${encodeURIComponent(screeningId)}/seats`);
 }
 
+export async function fetchCurrentUser() {
+  return apiRequest("/api/auth/me", {
+    headers: { Accept: "application/json" },
+  });
+}
+
+export async function updateCurrentUserProfile(displayName) {
+  return apiRequest("/api/auth/profile", {
+    method: "PATCH",
+    body: JSON.stringify({ displayName }),
+  });
+}
+
+export async function requestCurrentUserEmailChange(newEmail) {
+  return apiRequest("/api/auth/email-change", {
+    method: "POST",
+    body: JSON.stringify({ newEmail }),
+  });
+}
+
+export async function confirmCurrentUserEmailChange(token) {
+  return apiRequest("/api/auth/email-change/confirm", {
+    method: "POST",
+    body: JSON.stringify({ token }),
+  });
+}
+
 export async function fetchAdminDashboardInitialData() {
   if (USE_ADMIN_MOCK) {
     return {
