@@ -166,7 +166,7 @@ test.describe("Movie Details Page", () => {
         await expect(page).toHaveURL(/\/seats\/42$/);
 
         await expect(
-            page.getByText("Select Seats Page (In Progress)"),
+            page.getByRole("heading", { name: "Select seats" }),
         ).toBeVisible();
     });
 
