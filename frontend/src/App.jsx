@@ -4,6 +4,7 @@ import HomePage from "./pages/HomePage";
 import ExplorePage from "./pages/ExplorePage";
 import DetailsPage from "./pages/DetailsPage";
 import AdminPage from "./pages/AdminPage";
+import SelectSeatsPage from "./pages/SelectSeatsPage";
 import LoginPage from "./pages/LoginPage";
 import RegisterPage from "./pages/RegisterPage";
 import VerifyEmailPage from "./pages/VerifyEmailPage";
@@ -119,14 +120,7 @@ export default function App() {
             element={<RegisterPage onAuthenticated={handleAuthenticated} />}
           />
           <Route path="/verify-email" element={<VerifyEmailPage />} />
-          <Route
-            path="/seats/:id"
-            element={
-              <div style={{ padding: 20, textAlign: "center" }}>
-                Select Seats Page (In Progress)
-              </div>
-            }
-          />
+          <Route path="/seats/:id" element={<SelectSeatsPage user={user} />} />
           <Route
             path="/cart"
             element={
