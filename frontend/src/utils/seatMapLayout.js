@@ -1,5 +1,7 @@
 // Pure helpers for Rio Cinema SVG seat map layout and isolated-seat rules
 
+export const WHEELCHAIR_CAPACITY = 10;
+
 export function getSeatKey(row, number) {
     return `${row}:${number}`;
 }
@@ -17,7 +19,8 @@ export function resolveRoomCapacity(screening) {
     return 100;
 }
 
-// Builds rows from Row 1 (nearest the screen) up to Row 10 or Row 21, skipping Row 13 and Seat 13
+// Builds rows from Row 1 (nearest the screen) up to Row 10 or Row 21, skipping Row 13 and Seat 13.
+// Snake pattern: Row 1 runs right-to-left (10..1) so Seat #1 sits at the bottom-right corner next to the screen.
 export function generateSeatRows(capacity = 100) {
     const totalLogicalRows = capacity === 200 ? 20 : 10;
     const seatsPerRow = 10;
@@ -43,8 +46,7 @@ export function generateSeatRows(capacity = 100) {
             });
         }
 
-        // Snake pattern: odd logical rows go left-to-right, even logical rows go right-to-left
-        const displaySeats = logicalIndex % 2 === 0 ? rowSeats : [...rowSeats].reverse();
+        const displaySeats = logicalIndex % 2 === 0 ? [...rowSeats].reverse() : rowSeats;
 
         rowsFromFront.push({
             rowNumber,
@@ -54,6 +56,36 @@ export function generateSeatRows(capacity = 100) {
 
     // Reverse row order so the back entrance sits at the top and Row 1 sits at the bottom near the screen
     return [...rowsFromFront].reverse();
+}
+
+// Builds the 10 accessible wheelchair spaces (row 0, W1..W10) located at the rear entrance
+export function generateWheelchairSpaces(count = WHEELCHAIR_CAPACITY) {
+    const spaces = [];
+    for (let number = 1; number <= count; number += 1) {
+        spaces.push({
+            row: 0,
+            number,
+            label: `W${number}`,
+            isWheelchair: true,
+        });
+    }
+    return spaces;
+}
+
+export function evaluateWheelchairSpaces(spaces, occupiedSet, selectedSet) {
+    return spaces.map((space) => {
+        const key = getSeatKey(space.row, space.number);
+        let status = "available";
+        if (occupiedSet.has(key)) {
+            status = "occupied";
+        } else if (selectedSet.has(key)) {
+            status = "selected";
+        }
+        return {
+            ...space,
+            status,
+        };
+    });
 }
 
 // Computes visual status for every seat in a row

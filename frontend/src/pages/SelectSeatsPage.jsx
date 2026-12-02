@@ -18,7 +18,9 @@ import {
 } from "../api";
 import {
     evaluateRowSeatStates,
+    evaluateWheelchairSpaces,
     generateSeatRows,
+    generateWheelchairSpaces,
     getSeatKey,
     hasIsolatedEmptySeats,
     resolveRoomCapacity,
@@ -66,7 +68,11 @@ function getDateKey(isoString) {
     return date.toLocaleDateString("en-CA", { timeZone: "Europe/Helsinki" });
 }
 
-export default function SelectSeatsPage() {
+function formatSeatLabel(seat) {
+    return seat.row === 0 ? `W${seat.number}` : `#${seat.number}`;
+}
+
+export default function SelectSeatsPage({ user = null }) {
     const { id } = useParams();
     const navigate = useNavigate();
     const location = useLocation();
@@ -90,10 +96,14 @@ export default function SelectSeatsPage() {
     const [seatsError, setSeatsError] = useState("");
 
     const [selectedSeats, setSelectedSeats] = useState([]);
+    const [childCount, setChildCount] = useState(0);
     const [guestEmail, setGuestEmail] = useState("");
+    const [hasEditedEmail, setHasEditedEmail] = useState(false);
     const [isolatedWarningMessage, setIsolatedWarningMessage] = useState("");
     const [submitError, setSubmitError] = useState("");
     const [isSubmitting, setIsSubmitting] = useState(false);
+
+    const displayedEmail = hasEditedEmail ? guestEmail : user?.email || "";
 
     // Load movie metadata and upcoming screenings
     useEffect(() => {
@@ -196,12 +206,12 @@ export default function SelectSeatsPage() {
             setIsLoadingSeats(true);
             setSeatsError("");
             setSelectedSeats([]);
+            setChildCount(0);
             setIsolatedWarningMessage("");
             setSubmitError("");
-            
+
             const fallbackCap = resolveRoomCapacity(activeScreening);
 
-            
             try {
                 const seatData = await fetchScreeningSeats(activeScreening.id, fallbackCap);
                 if (cancelled) return;
@@ -243,12 +253,12 @@ export default function SelectSeatsPage() {
     const occupiedSet = useMemo(() => {
         const set = new Set(["1:1"]);
         for (const seat of reservedSeats) {
-            if (seat?.row && seat?.number) {
+            if (Number.isSafeInteger(seat?.row) && Number.isSafeInteger(seat?.number)) {
                 set.add(getSeatKey(seat.row, seat.number));
             }
         }
         for (const seat of occupiedSeats) {
-            if (seat?.row && seat?.number) {
+            if (Number.isSafeInteger(seat?.row) && Number.isSafeInteger(seat?.number)) {
                 set.add(getSeatKey(seat.row, seat.number));
             }
         }
@@ -264,6 +274,12 @@ export default function SelectSeatsPage() {
     }, [selectedSeats]);
 
     const seatRows = useMemo(() => generateSeatRows(roomCapacity), [roomCapacity]);
+    const wheelchairSpaces = useMemo(() => generateWheelchairSpaces(), []);
+
+    const evaluatedWheelchairSpaces = useMemo(
+        () => evaluateWheelchairSpaces(wheelchairSpaces, occupiedSet, selectedSet),
+        [wheelchairSpaces, occupiedSet, selectedSet],
+    );
 
     const evaluatedRows = useMemo(
         () =>
@@ -333,6 +349,7 @@ export default function SelectSeatsPage() {
 
         if (targetCount === 0) {
             setSelectedSeats([]);
+            setChildCount(0);
             setIsolatedWarningMessage("");
             return;
         }
@@ -351,17 +368,27 @@ export default function SelectSeatsPage() {
     }
 
     const sortedSelectedSeats = useMemo(
-        () => [...selectedSeats].sort((a, b) => a.number - b.number),
+        () =>
+            [...selectedSeats].sort((a, b) => {
+                if (a.row === 0 && b.row !== 0) return 1;
+                if (a.row !== 0 && b.row === 0) return -1;
+                return a.number - b.number;
+            }),
         [selectedSeats],
     );
+
+    const effectiveChildCount = Math.min(childCount, sortedSelectedSeats.length);
+    const adultCount = sortedSelectedSeats.length - effectiveChildCount;
 
     const unitPriceCents =
         Number.isSafeInteger(activeScreening?.priceCents) && activeScreening.priceCents > 0
             ? activeScreening.priceCents
             : DEFAULT_UNIT_PRICE_CENTS;
 
-    const totalCents = sortedSelectedSeats.length * unitPriceCents;
+    const childUnitPriceCents = Math.round(unitPriceCents * 0.5);
+    const totalCents = adultCount * unitPriceCents + effectiveChildCount * childUnitPriceCents;
     const totalFormatted = formatCurrencyCents(totalCents);
+    const requiresImmediatePayment = sortedSelectedSeats.length > 6;
 
     async function handleProceedToCart(event) {
         if (event) event.preventDefault();
@@ -377,7 +404,7 @@ export default function SelectSeatsPage() {
             return;
         }
 
-        const effectiveEmail = guestEmail.trim() || "guest@riocinema.fi";
+        const effectiveEmail = displayedEmail.trim() || "guest@riocinema.fi";
         if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(effectiveEmail)) {
             setSubmitError("Please enter a valid email address for your tickets.");
             return;
@@ -393,7 +420,11 @@ export default function SelectSeatsPage() {
                 seats: sortedSelectedSeats,
             });
 
-            const seatNumbersLabel = `Seats ${sortedSelectedSeats.map((s) => s.number).join(", ")}`;
+            const seatNumbersLabel = `Seats ${sortedSelectedSeats.map(formatSeatLabel).join(", ")}`;
+            const finalTotalCents =
+                effectiveChildCount > 0 ? totalCents : (booking.amountCents ?? totalCents);
+            const finalTotalFormatted = formatCurrencyCents(finalTotalCents);
+
             const summaryItem = {
                 id: booking.bookingId,
                 movieTitle: movie?.title || "Cinema Ticket",
@@ -401,10 +432,11 @@ export default function SelectSeatsPage() {
                 theatre: `${activeCinema} · ${activeScreening.roomName || "Room 1"}`,
                 showtime: `${formatDateDisplay(activeScreening.startTime)} · ${formatTimeDisplay(activeScreening.startTime)}`,
                 seats: seatNumbersLabel,
-                priceFormatted: formatCurrencyCents(booking.amountCents ?? totalCents),
+                adultCount,
+                childCount: effectiveChildCount,
+                requiresImmediatePayment,
+                priceFormatted: finalTotalFormatted,
             };
-
-            const finalTotalFormatted = formatCurrencyCents(booking.amountCents ?? totalCents);
 
             try {
                 window.sessionStorage.setItem(
@@ -415,6 +447,9 @@ export default function SelectSeatsPage() {
                     ACTIVE_BOOKING_SUMMARY_KEY,
                     JSON.stringify({
                         bookingId: String(booking.bookingId),
+                        guestToken: booking.guestToken || null,
+                        requiresImmediatePayment,
+                        childCount: effectiveChildCount,
                         items: [summaryItem],
                         totalFormatted: finalTotalFormatted,
                     }),
@@ -426,8 +461,11 @@ export default function SelectSeatsPage() {
             navigate("/cart", {
                 state: {
                     bookingId: booking.bookingId,
+                    guestToken: booking.guestToken || null,
                     movieId: movie?.id ?? id,
                     holdExpiresAt: booking.holdExpiresAt,
+                    requiresImmediatePayment,
+                    childCount: effectiveChildCount,
                     items: [summaryItem],
                     totalFormatted: finalTotalFormatted,
                 },
@@ -439,15 +477,19 @@ export default function SelectSeatsPage() {
         }
     }
 
-    const roomLabel = roomCapacity === 200 ? "Large room · 200 seats" : "Small room · 100 seats";
+    const roomLabel =
+        roomCapacity === 200
+            ? "Large room · 200 seats + 10 wheelchair"
+            : "Small room · 100 seats + 10 wheelchair";
 
-    // SVG dimensions calculated cleanly for 10x10 and 10x20 rooms
+    // SVG dimensions calculated cleanly for wheelchair row + 10x10 or 10x20 rooms
     const seatSize = 26;
     const seatGap = 6;
     const rowStep = 32;
     const gridWidth = 10 * seatSize + 9 * seatGap;
     const gridLeft = 44;
-    const gridTop = 34;
+    const wheelchairTop = 34;
+    const gridTop = wheelchairTop + rowStep + 10;
     const gridHeight = evaluatedRows.length * rowStep;
     const svgWidth = gridLeft + gridWidth + 24;
     const svgHeight = gridTop + gridHeight + 48;
@@ -658,7 +700,7 @@ export default function SelectSeatsPage() {
                                     </p>
                                 )}
 
-                                {/* Interactive SVG Seating Map: Back Doors at Top, Screen at Bottom near Row 1 */}
+                                {/* Interactive SVG Seating Map: Back Doors & Wheelchair Row at Top, Screen at Bottom near Row 1 */}
                                 <div className="seats-svg-wrapper">
                                     <svg
                                         viewBox={`0 0 ${svgWidth} ${svgHeight}`}
@@ -681,7 +723,7 @@ export default function SelectSeatsPage() {
                                             className="svg-back-label"
                                             textAnchor="middle"
                                         >
-                                            BACK
+                                            BACK · ACCESSIBLE
                                         </text>
                                         <text
                                             x={gridLeft + gridWidth}
@@ -695,17 +737,17 @@ export default function SelectSeatsPage() {
                                         {/* Side Aisle Bars */}
                                         <rect
                                             x={gridLeft - 10}
-                                            y={gridTop}
+                                            y={wheelchairTop}
                                             width={4}
-                                            height={gridHeight - 6}
+                                            height={gridTop + gridHeight - wheelchairTop - 6}
                                             rx={2}
                                             className="svg-aisle-bar"
                                         />
                                         <rect
                                             x={gridLeft + gridWidth + 6}
-                                            y={gridTop}
+                                            y={wheelchairTop}
                                             width={4}
-                                            height={gridHeight - 6}
+                                            height={gridTop + gridHeight - wheelchairTop - 6}
                                             rx={2}
                                             className="svg-aisle-bar"
                                         />
@@ -713,14 +755,70 @@ export default function SelectSeatsPage() {
                                         {/* Row Header */}
                                         <text
                                             x={14}
-                                            y={gridTop - 10}
+                                            y={wheelchairTop - 10}
                                             className="svg-row-header"
                                             textAnchor="middle"
                                         >
                                             ROW
                                         </text>
 
-                                        {/* Seat Rows (Top = Back Row, Bottom = Row 1 near Screen) */}
+                                        {/* Wheelchair Accessible Spaces Row (W1 - W10) */}
+                                        <g>
+                                            <text
+                                                x={14}
+                                                y={wheelchairTop + seatSize / 2 + 4}
+                                                className="svg-row-number"
+                                                textAnchor="middle"
+                                            >
+                                                WC
+                                            </text>
+                                            {evaluatedWheelchairSpaces.map((space, colIdx) => {
+                                                const x = gridLeft + colIdx * (seatSize + seatGap);
+                                                const isDisabled = space.status === "occupied";
+                                                const isSelected = space.status === "selected";
+
+                                                return (
+                                                    <g
+                                                        key={`wc-${space.number}`}
+                                                        role="button"
+                                                        tabIndex={isDisabled ? -1 : 0}
+                                                        aria-label={`Wheelchair space ${space.label} (${space.status})`}
+                                                        aria-pressed={isSelected}
+                                                        aria-disabled={isDisabled}
+                                                        className={`svg-seat svg-seat--wheelchair svg-seat--${space.status}`}
+                                                        onClick={() => handleToggleSeat(space)}
+                                                        onKeyDown={(e) => {
+                                                            if (
+                                                                e.key === "Enter" ||
+                                                                e.key === " "
+                                                            ) {
+                                                                e.preventDefault();
+                                                                handleToggleSeat(space);
+                                                            }
+                                                        }}
+                                                    >
+                                                        <rect
+                                                            x={x}
+                                                            y={wheelchairTop}
+                                                            width={seatSize}
+                                                            height={seatSize}
+                                                            rx={5}
+                                                            className="svg-seat-rect"
+                                                        />
+                                                        <text
+                                                            x={x + seatSize / 2}
+                                                            y={wheelchairTop + seatSize / 2 + 4}
+                                                            textAnchor="middle"
+                                                            className="svg-seat-text"
+                                                        >
+                                                            {space.label}
+                                                        </text>
+                                                    </g>
+                                                );
+                                            })}
+                                        </g>
+
+                                        {/* Regular Seat Rows (Top = Back Row, Bottom = Row 1 with Seat #1 at bottom-right near Screen) */}
                                         {evaluatedRows.map((row, rowIdx) => {
                                             const y = gridTop + rowIdx * rowStep;
 
@@ -829,13 +927,17 @@ export default function SelectSeatsPage() {
                                         May isolate a seat
                                     </span>
                                     <span className="seats-legend-item">
+                                        <i className="legend-dot wheelchair" />
+                                        W1–W10 · Wheelchair
+                                    </span>
+                                    <span className="seats-legend-item">
                                         <i className="legend-dot owner" />1 · Owner reserved
                                     </span>
                                 </div>
 
                                 <p className="seats-helper-note">
-                                    Yellow seats may leave a single seat isolated. Seat 1 is
-                                    permanently reserved for the cinema owner.
+                                    Yellow seats may leave a single seat isolated. Seat 1 (bottom
+                                    right) is permanently reserved for the cinema owner.
                                 </p>
 
                                 {(hasGapWarning || isolatedWarningMessage) && (
@@ -961,18 +1063,83 @@ export default function SelectSeatsPage() {
                                             {sortedSelectedSeats.map((s) => (
                                                 <span
                                                     key={getSeatKey(s.row, s.number)}
-                                                    className="seats-chip"
+                                                    className={`seats-chip${s.row === 0 ? " seats-chip--wheelchair" : ""}`}
                                                 >
-                                                    {s.number}
+                                                    {s.row === 0 ? `W${s.number}` : s.number}
                                                 </span>
                                             ))}
                                         </div>
                                     ) : (
                                         <p className="seats-empty-selection">
-                                            Tap green or yellow seats on the map to select.
+                                            Tap green, yellow, or wheelchair seats on the map to
+                                            select.
                                         </p>
                                     )}
                                 </div>
+
+                                {/* Child Discount Stepper (50% off for children <= 12 years) */}
+                                {sortedSelectedSeats.length > 0 && (
+                                    <div className="seats-discount-box">
+                                        <div>
+                                            <span className="seats-field-label">
+                                                Child tickets (≤12 yrs · 50% off)
+                                            </span>
+                                            <span className="seats-discount-sub">
+                                                {formatCurrencyCents(childUnitPriceCents)} each
+                                            </span>
+                                        </div>
+                                        <div
+                                            className="seats-stepper"
+                                            role="group"
+                                            aria-label="Child discount ticket count"
+                                        >
+                                            <button
+                                                type="button"
+                                                className="seats-stepper-btn"
+                                                onClick={() =>
+                                                    setChildCount((prev) =>
+                                                        Math.max(
+                                                            0,
+                                                            Math.min(
+                                                                prev,
+                                                                sortedSelectedSeats.length,
+                                                            ) - 1,
+                                                        ),
+                                                    )
+                                                }
+                                                disabled={effectiveChildCount === 0}
+                                                aria-label="Decrease child tickets"
+                                            >
+                                                <Minus size={14} />
+                                            </button>
+                                            <span className="seats-stepper-count">
+                                                {effectiveChildCount}
+                                            </span>
+                                            <button
+                                                type="button"
+                                                className="seats-stepper-btn"
+                                                onClick={() =>
+                                                    setChildCount((prev) =>
+                                                        Math.min(
+                                                            sortedSelectedSeats.length,
+                                                            Math.min(
+                                                                prev,
+                                                                sortedSelectedSeats.length,
+                                                            ) + 1,
+                                                        ),
+                                                    )
+                                                }
+                                                disabled={
+                                                    effectiveChildCount >=
+                                                    sortedSelectedSeats.length
+                                                }
+                                                aria-label="Increase child tickets"
+                                            >
+                                                <Plus size={14} />
+                                            </button>
+                                        </div>
+                                    </div>
+                                )}
 
                                 {/* Email Input for Guest / User Booking Hold */}
                                 <div className="seats-field-group">
@@ -987,8 +1154,9 @@ export default function SelectSeatsPage() {
                                         type="email"
                                         className="seats-input"
                                         placeholder="guest@riocinema.fi"
-                                        value={guestEmail}
+                                        value={displayedEmail}
                                         onChange={(e) => {
+                                            setHasEditedEmail(true);
                                             setGuestEmail(e.target.value);
                                             if (submitError) setSubmitError("");
                                         }}
@@ -999,17 +1167,39 @@ export default function SelectSeatsPage() {
                                 <div className="seats-summary-divider" />
 
                                 <div className="seats-summary-row">
-                                    <span className="seats-summary-label">Tickets</span>
+                                    <span className="seats-summary-label">Standard tickets</span>
                                     <span className="seats-summary-value">
-                                        {sortedSelectedSeats.length}{" "}
-                                        {sortedSelectedSeats.length === 1 ? "ticket" : "tickets"}
+                                        {adultCount} × {formatCurrencyCents(unitPriceCents)}
                                     </span>
                                 </div>
+
+                                {effectiveChildCount > 0 && (
+                                    <div className="seats-summary-row">
+                                        <span className="seats-summary-label">
+                                            Child tickets (50% off)
+                                        </span>
+                                        <span className="seats-summary-value">
+                                            {effectiveChildCount} ×{" "}
+                                            {formatCurrencyCents(childUnitPriceCents)}
+                                        </span>
+                                    </div>
+                                )}
 
                                 <div className="seats-summary-total-row">
                                     <span className="seats-total-label">Total</span>
                                     <span className="seats-total-value">{totalFormatted}</span>
                                 </div>
+
+                                {requiresImmediatePayment && (
+                                    <div
+                                        className="seats-bulk-notice"
+                                        role="status"
+                                        aria-live="polite"
+                                    >
+                                        Orders with more than 6 tickets require immediate online
+                                        payment at checkout.
+                                    </div>
+                                )}
 
                                 {submitError && (
                                     <div role="alert" className="seats-inline-error">

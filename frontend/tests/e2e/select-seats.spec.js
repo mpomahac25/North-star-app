@@ -103,7 +103,7 @@ test.describe("Select Seats Page", () => {
         await page.goto("/seats/1");
 
         await expect(page.getByRole("heading", { name: "Select seats" })).toBeVisible();
-        await expect(page.getByText("Small room · 100 seats")).toBeVisible();
+        await expect(page.getByText("Small room · 100 seats + 10 wheelchair")).toBeVisible();
         await expect(page.locator(".svg-screen-label")).toHaveText("SCREEN · FRONT");
 
         // Owner Seat #1 is disabled
@@ -135,6 +135,39 @@ test.describe("Select Seats Page", () => {
         await expect(page.getByRole("button", { name: /Proceed to cart/i })).toBeEnabled();
     });
 
+    test("Supports wheelchair spaces, 50% child discount, and >6 tickets online-payment notice", async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 1280, height: 800 });
+        await mockSelectSeatsApis(page);
+
+        await page.goto("/seats/1");
+
+        // Select wheelchair space W1 and a standard seat
+        await page.getByRole("button", { name: "Wheelchair space W1 (available)" }).click();
+        await expect(page.locator(".seats-chip--wheelchair")).toHaveText("W1");
+
+        await page.getByRole("button", { name: "Row 2 Seat 15 (available)" }).click();
+        await expect(page.locator(".seats-total-value")).toHaveText("29,80 €");
+
+        // Apply 50% child discount to one ticket
+        await page.getByRole("button", { name: "Increase child tickets" }).click();
+        await expect(page.getByText("Child tickets (50% off)")).toBeVisible();
+        await expect(page.locator(".seats-total-value")).toHaveText("22,35 €");
+
+        // Select 5 more seats (7 total) to trigger the >6 tickets immediate payment notice
+        await page.getByRole("button", { name: "Row 2 Seat 16 (available)" }).click();
+        await page.getByRole("button", { name: "Row 2 Seat 17 (available)" }).click();
+        await page.getByRole("button", { name: "Row 2 Seat 18 (available)" }).click();
+        await page.getByRole("button", { name: "Row 2 Seat 19 (available)" }).click();
+        await page.getByRole("button", { name: "Row 4 Seat 35 (available)" }).click();
+
+        await expect(page.getByText("7 seats selected")).toBeVisible();
+        await expect(page.locator(".seats-bulk-notice")).toContainText(
+            "Orders with more than 6 tickets require immediate online payment at checkout.",
+        );
+    });
+
     test("Renders 200-seat large room and blocks occupied seats", async ({ page }) => {
         await page.setViewportSize({ width: 1280, height: 800 });
         await mockSelectSeatsApis(page);
@@ -156,7 +189,7 @@ test.describe("Select Seats Page", () => {
 
         await page.goto("/seats/1?screeningId=20");
 
-        await expect(page.getByText("Large room · 200 seats")).toBeVisible();
+        await expect(page.getByText("Large room · 200 seats + 10 wheelchair")).toBeVisible();
         const occupiedSeat = page.getByRole("button", { name: "Row 20 Seat 185 (occupied)" });
         await expect(occupiedSeat).toHaveAttribute("aria-disabled", "true");
     });

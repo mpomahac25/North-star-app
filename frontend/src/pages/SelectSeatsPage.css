@@ -564,3 +564,47 @@
         gap: 24px;
     }
 }
+
+/* Wheelchair spaces, child discount & >6 tickets online-payment notice */
+.svg-seat--wheelchair.svg-seat--available .svg-seat-rect {
+    stroke-dasharray: 3 2;
+}
+
+.legend-dot.wheelchair {
+    background: rgba(16, 185, 129, 0.25);
+    border: 1.5px dashed #34d399;
+}
+
+.seats-chip--wheelchair {
+    border-style: dashed;
+}
+
+.seats-discount-box {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    margin-bottom: 14px;
+}
+
+.seats-discount-sub {
+    display: block;
+    font-size: 0.78rem;
+    color: rgba(255, 255, 255, 0.65);
+    margin-top: 2px;
+}
+
+.seats-bulk-notice {
+    margin: 10px 0 12px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    font-size: 0.82rem;
+    line-height: 1.4;
+    color: #fde68a;
+    background: rgba(245, 158, 11, 0.14);
+    border: 1px solid rgba(245, 158, 11, 0.35);
+}

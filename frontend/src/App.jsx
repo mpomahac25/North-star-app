@@ -120,7 +120,7 @@ export default function App() {
             element={<RegisterPage onAuthenticated={handleAuthenticated} />}
           />
           <Route path="/verify-email" element={<VerifyEmailPage />} />
-          <Route path="/seats/:id" element={<SelectSeatsPage />} />
+          <Route path="/seats/:id" element={<SelectSeatsPage user={user} />} />
           <Route
             path="/cart"
             element={
