@@ -65,9 +65,9 @@ test.describe("Header authentication controls", () => {
     await page.goto("/");
 
     const header = page.locator(".top-nav-right");
-    await expect(header.getByText("viewer", { exact: true })).toBeVisible();
+    await expect(header.getByText("Rio Viewer", { exact: true })).toBeVisible();
     await expect(page.locator(".desktop-greeting .username")).toHaveText(
-      "viewer",
+      "Rio Viewer",
     );
     await page.goto("/profile");
     await expect(

@@ -154,7 +154,9 @@ test.describe("Navigation", () => {
     await profileLink.click();
 
     await expect(page).toHaveURL(/\/profile$/);
-    await expect(page.getByText("Profile Page (In Progress)")).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Profile & settings" }),
+    ).toBeVisible();
   });
 
   test("Explore button navigates to Explore page", async ({ page }) => {
