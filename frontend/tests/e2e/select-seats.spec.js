@@ -64,6 +64,7 @@ async function mockSelectSeatsApis(page) {
                     occupiedSeats: [
                         { row: 3, number: 25 },
                         { row: 3, number: 26 },
+                        { row: 5, number: 50 },
                     ],
                     reservedSeats: [{ row: 1, number: 1 }],
                 }),
@@ -94,7 +95,7 @@ async function mockSelectSeatsApis(page) {
 }
 
 test.describe("Select Seats Page", () => {
-    test("Renders SVG seat map with screen at bottom near Seat 1 and enforces owner seat lock", async ({
+    test("Renders SVG seat map with front wheelchair spaces and screen at bottom near Seat 1", async ({
         page,
     }) => {
         await page.setViewportSize({ width: 1280, height: 800 });
@@ -105,6 +106,16 @@ test.describe("Select Seats Page", () => {
         await expect(page.getByRole("heading", { name: "Select seats" })).toBeVisible();
         await expect(page.getByText("Small room · 100 seats + 10 wheelchair")).toBeVisible();
         await expect(page.locator(".svg-screen-label")).toHaveText("SCREEN · FRONT");
+
+        // No warning banner on initial load even when pre-existing occupied seats leave gaps
+        await expect(page.locator(".seats-warning-banner")).toHaveCount(0);
+
+        // Wheelchair row sits below Row 1 and above the screen
+        const row1Box = await page.getByRole("button", { name: "Row 1 Seat 1 (owner)" }).boundingBox();
+        const wcBox = await page.getByRole("button", { name: "Wheelchair space W1 (available)" }).boundingBox();
+        const screenBox = await page.locator(".svg-screen-label").boundingBox();
+        expect(wcBox.y).toBeGreaterThan(row1Box.y);
+        expect(wcBox.y).toBeLessThan(screenBox.y);
 
         // Owner Seat #1 is disabled
         const ownerSeat = page.getByRole("button", { name: "Row 1 Seat 1 (owner)" });
@@ -120,19 +131,23 @@ test.describe("Select Seats Page", () => {
         await expect(page).toHaveURL(/\/cart$/);
     });
 
-    test("Displays non-blocking warning when selection isolates an empty seat", async ({
+    test("Shows non-blocking warning when selection isolates a seat and clears it when deselected", async ({
         page,
     }) => {
         await page.setViewportSize({ width: 390, height: 844 });
         await mockSelectSeatsApis(page);
 
         await page.goto("/seats/1");
+        await expect(page.locator(".seats-warning-banner")).toHaveCount(0);
 
         // Seat 3 leaves Seat 2 isolated between Owner Seat 1 and Seat 3
         await page.getByRole("button", { name: "Row 1 Seat 3 (isolated-warning)" }).click();
-
         await expect(page.locator(".seats-warning-banner")).toBeVisible();
         await expect(page.getByRole("button", { name: /Proceed to cart/i })).toBeEnabled();
+
+        // Deselecting Seat 3 removes the isolated seat gap and hides the warning banner
+        await page.getByRole("button", { name: "Row 1 Seat 3 (selected)" }).click();
+        await expect(page.locator(".seats-warning-banner")).toHaveCount(0);
     });
 
     test("Supports wheelchair spaces, 50% child discount, and >6 tickets online-payment notice", async ({

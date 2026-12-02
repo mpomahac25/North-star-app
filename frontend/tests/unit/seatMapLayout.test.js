@@ -2,6 +2,7 @@ import {
     WHEELCHAIR_CAPACITY,
     evaluateRowSeatStates,
     evaluateWheelchairSpaces,
+    findNewIsolatedEmptySeats,
     generateSeatRows,
     generateWheelchairSpaces,
     getSeatKey,
@@ -65,11 +66,16 @@ describe("seatMapLayout utilities", () => {
         expect(evaluated[1].status).toBe("isolated-warning");
     });
 
-    test("detects isolated empty seats without blocking selection", () => {
+    test("ignores pre-existing isolated gaps and only reports new isolated seats from user selection", () => {
         const rows = generateSeatRows(100);
-        const occupied = new Set(["1:1"]);
-        const selected = new Set([getSeatKey(1, 3)]);
+        // Seat 50 is occupied, which already isolates Seat 51; no user selection yet
+        const occupied = new Set(["1:1", "5:50"]);
+        expect(findNewIsolatedEmptySeats(rows, occupied, new Set())).toEqual([]);
+        expect(hasIsolatedEmptySeats(rows, occupied, new Set())).toBe(false);
 
+        // Selecting Seat 3 isolates Seat 2 between Seat 1 and Seat 3
+        const selected = new Set([getSeatKey(1, 3)]);
+        expect(findNewIsolatedEmptySeats(rows, occupied, selected)).toEqual([{ row: 1, number: 2 }]);
         expect(hasIsolatedEmptySeats(rows, occupied, selected)).toBe(true);
     });
 

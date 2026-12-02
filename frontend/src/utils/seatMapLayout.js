@@ -20,7 +20,7 @@ export function resolveRoomCapacity(screening) {
 }
 
 // Builds rows from Row 1 (nearest the screen) up to Row 10 or Row 21, skipping Row 13 and Seat 13.
-// Snake pattern: Row 1 runs right-to-left (10..1) so Seat #1 sits at the bottom-right corner next to the screen.
+// Snake pattern: Row 1 runs right-to-left (10..1) so Seat #1 sits at the bottom-right corner near the screen.
 export function generateSeatRows(capacity = 100) {
     const totalLogicalRows = capacity === 200 ? 20 : 10;
     const seatsPerRow = 10;
@@ -58,7 +58,7 @@ export function generateSeatRows(capacity = 100) {
     return [...rowsFromFront].reverse();
 }
 
-// Builds the 10 accessible wheelchair spaces (row 0, W1..W10) located at the rear entrance
+// Builds the 10 accessible wheelchair spaces (row 0, W1..W10) located at the front in front of Row 1
 export function generateWheelchairSpaces(count = WHEELCHAIR_CAPACITY) {
     const spaces = [];
     for (let number = 1; number <= count; number += 1) {
@@ -125,12 +125,13 @@ export function evaluateRowSeatStates(displaySeats, occupiedSet, selectedSet) {
     });
 }
 
-// Checks whether the current selection leaves any single empty seat trapped
-export function hasIsolatedEmptySeats(rows, occupiedSet, selectedSet) {
+function collectIsolatedSeats(rows, takenSet) {
+    const isolated = [];
+
     for (const row of rows) {
         const states = row.displaySeats.map((seat) => {
             const key = getSeatKey(seat.row, seat.number);
-            if (seat.isOwner || occupiedSet.has(key) || selectedSet.has(key)) {
+            if (seat.isOwner || takenSet.has(key)) {
                 return "taken";
             }
             return "free";
@@ -141,13 +142,38 @@ export function hasIsolatedEmptySeats(rows, occupiedSet, selectedSet) {
                 const leftTaken = i === 0 || states[i - 1] === "taken";
                 const rightTaken = i === states.length - 1 || states[i + 1] === "taken";
                 if (leftTaken && rightTaken) {
-                    return true;
+                    isolated.push({
+                        row: row.displaySeats[i].row,
+                        number: row.displaySeats[i].number,
+                    });
                 }
             }
         }
     }
 
-    return false;
+    return isolated;
+}
+
+// Returns only NEW single empty seats isolated by the user's current selection
+export function findNewIsolatedEmptySeats(rows, occupiedSet, selectedSet) {
+    if (!selectedSet || selectedSet.size === 0) {
+        return [];
+    }
+
+    const baselineKeys = new Set(
+        collectIsolatedSeats(rows, occupiedSet).map((seat) => getSeatKey(seat.row, seat.number)),
+    );
+
+    const combinedTaken = new Set([...occupiedSet, ...selectedSet]);
+
+    return collectIsolatedSeats(rows, combinedTaken).filter(
+        (seat) => !baselineKeys.has(getSeatKey(seat.row, seat.number)),
+    );
+}
+
+// Checks whether the current selection creates any new isolated empty seat
+export function hasIsolatedEmptySeats(rows, occupiedSet, selectedSet) {
+    return findNewIsolatedEmptySeats(rows, occupiedSet, selectedSet).length > 0;
 }
 
 // Suggests a contiguous block of available seats near the center rows
