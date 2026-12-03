@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, jest, test } from "@jest/globals";
 const daoMocks = {
   findByProviderSubject: jest.fn(),
   findByEmail: jest.fn(),
+  findByUsername: jest.fn(),
+  createPasswordUser: jest.fn(),
   createOAuthUser: jest.fn(),
   updateOAuthProfile: jest.fn(),
   linkOAuthAccount: jest.fn(),
@@ -18,11 +20,13 @@ jest.unstable_mockModule("../../dao/auth/userReadDao.js", () => ({
   createUserReadDao: () => ({
     findByProviderSubject: daoMocks.findByProviderSubject,
     findByEmail: daoMocks.findByEmail,
+    findByUsername: daoMocks.findByUsername,
   }),
 }));
 jest.unstable_mockModule("../../dao/auth/userWriteDao.js", () => ({
   createUserWriteDao: () => ({
     createOAuthUser: daoMocks.createOAuthUser,
+    createPasswordUser: daoMocks.createPasswordUser,
     updateOAuthProfile: daoMocks.updateOAuthProfile,
     linkOAuthAccount: daoMocks.linkOAuthAccount,
     saveEmailVerificationToken: daoMocks.saveEmailVerificationToken,
@@ -106,7 +110,34 @@ describe("auth persistence service", () => {
     expect(daoMocks.updateOAuthProfile).toHaveBeenCalledWith({
       userId: user.id,
       displayName: "Rio Viewer",
+      avatarUrl: expect.stringMatching(/^\/avatars\/avatar-[1-8]\.svg$/),
     });
+  });
+
+  test("assigns a random local avatar when creating a password user", async () => {
+    daoMocks.findByEmail.mockResolvedValue(null);
+    daoMocks.findByUsername.mockResolvedValue(null);
+    daoMocks.createPasswordUser.mockImplementation(async (data) => ({
+      id: 15,
+      username: data.username,
+      email: data.email,
+      avatarUrl: data.avatarUrl,
+    }));
+
+    const created = await service.createPasswordUser({
+      username: "cinephile",
+      email: "cinephile@example.test",
+      password: "Calm violet evenings 7!",
+    });
+
+    expect(created.avatarUrl).toMatch(/^\/avatars\/avatar-[1-8]\.svg$/);
+    expect(daoMocks.createPasswordUser).toHaveBeenCalledWith(
+      expect.objectContaining({
+        username: "cinephile",
+        email: "cinephile@example.test",
+        avatarUrl: expect.stringMatching(/^\/avatars\/avatar-[1-8]\.svg$/),
+      }),
+    );
   });
 
   test("delegates email verification token operations", async () => {

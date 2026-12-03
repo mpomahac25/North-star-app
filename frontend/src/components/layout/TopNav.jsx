@@ -14,8 +14,11 @@ export default function TopNav({
   onLogout,
 }) {
   const [searchTerm, setSearchTerm] = useState("");
+  const [failedAvatarUrl, setFailedAvatarUrl] = useState(null);
   const [logoutDialogOpen, setLogoutDialogOpen] = useState(false);
   const navigate = useNavigate();
+  const avatarUrl = user?.avatarUrl ?? user?.avatar_url ?? null;
+  const showAvatarImage = Boolean(avatarUrl) && failedAvatarUrl !== avatarUrl;
 
   useEffect(() => {
     if (!logoutDialogOpen) return undefined;
@@ -109,7 +112,17 @@ export default function TopNav({
               aria-label={`Profile for ${user.email}`}
             >
               <span className="top-avatar-placeholder" aria-hidden="true">
-                {nickname?.[0]?.toUpperCase() || <UserRound size={18} />}
+                {showAvatarImage ? (
+                  <img
+                    src={avatarUrl}
+                    alt=""
+                    className="top-avatar-image"
+                    referrerPolicy="no-referrer"
+                    onError={() => setFailedAvatarUrl(avatarUrl)}
+                  />
+                ) : (
+                  nickname?.[0]?.toUpperCase() || <UserRound size={18} />
+                )}
               </span>
               <span className="top-user-info">
                 <span className="top-username">{nickname}</span>

@@ -129,7 +129,7 @@ export function createInternalAuthRouter(authService) {
   });
 
   router.post("/google-users", async (req, res, next) => {
-    const { subject, email, displayName } = req.body ?? {};
+    const { subject, email, displayName, avatarUrl } = req.body ?? {};
     if (
       typeof subject !== "string" ||
       !subject.trim() ||
@@ -139,7 +139,10 @@ export function createInternalAuthRouter(authService) {
       !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
       (displayName !== undefined &&
         displayName !== null &&
-        (typeof displayName !== "string" || displayName.trim().length > 255))
+        (typeof displayName !== "string" || displayName.trim().length > 255)) ||
+      (avatarUrl !== undefined &&
+        avatarUrl !== null &&
+        (typeof avatarUrl !== "string" || avatarUrl.trim().length > 2048))
     ) {
       return res
         .status(400)
@@ -152,6 +155,8 @@ export function createInternalAuthRouter(authService) {
         email: email.trim(),
         displayName:
           typeof displayName === "string" ? displayName.trim() || null : null,
+        avatarUrl:
+          typeof avatarUrl === "string" ? avatarUrl.trim() || null : null,
       });
       return res.json({ user });
     } catch (error) {

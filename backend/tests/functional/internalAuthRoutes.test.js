@@ -37,6 +37,7 @@ describe("Internal auth persistence routes", () => {
       subject: "google-subject",
       email: "user@example.test",
       displayName: null,
+      avatarUrl: null,
     });
   });
 

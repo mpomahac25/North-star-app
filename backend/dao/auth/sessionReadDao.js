@@ -4,6 +4,7 @@ export function createSessionReadDao(db) {
       const result = await db.query(
         `SELECT u.id, u.username, u.email,
                 u.display_name AS "displayName",
+                u.avatar_url AS "avatarUrl",
                 u.is_admin AS "isAdmin"
          FROM auth_sessions s
          JOIN users u ON u.id = s.user_id

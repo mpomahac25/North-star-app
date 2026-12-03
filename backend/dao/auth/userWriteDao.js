@@ -1,39 +1,42 @@
 export function createUserWriteDao(db) {
   return {
-    async createOAuthUser({ username, email, displayName }) {
+    async createOAuthUser({ username, email, displayName, avatarUrl = null }) {
       const result = await db.query(
         `INSERT INTO users
-           (username, email, password_hash, email_verified, display_name)
-         VALUES ($1, $2, NULL, TRUE, $3)
+           (username, email, password_hash, email_verified, display_name, avatar_url)
+         VALUES ($1, $2, NULL, TRUE, $3, $4)
          RETURNING id, username, email,
                    display_name AS "displayName",
+                   avatar_url AS "avatarUrl",
                    is_admin AS "isAdmin",
                    email_verified AS "emailVerified"`,
-        [username, email, displayName],
+        [username, email, displayName, avatarUrl],
       );
       return result.rows[0];
     },
 
-    async createPasswordUser({ username, email, passwordHash }) {
+    async createPasswordUser({ username, email, passwordHash, avatarUrl = null }) {
       const result = await db.query(
-        `INSERT INTO users (username, email, password_hash)
-         VALUES ($1, $2, $3)
+        `INSERT INTO users (username, email, password_hash, avatar_url)
+         VALUES ($1, $2, $3, $4)
          RETURNING id, username, email,
                    display_name AS "displayName",
+                   avatar_url AS "avatarUrl",
                    is_admin AS "isAdmin",
                    email_verified AS "emailVerified"`,
-        [username, email, passwordHash],
+        [username, email, passwordHash, avatarUrl],
       );
       return result.rows[0];
     },
 
-    async updateOAuthProfile({ userId, displayName }) {
-      if (!displayName) return;
+    async updateOAuthProfile({ userId, displayName, avatarUrl }) {
+      if (!displayName && !avatarUrl) return;
       await db.query(
         `UPDATE users
-         SET display_name = $1
-         WHERE id = $2`,
-        [displayName, userId],
+         SET display_name = COALESCE($1, display_name),
+             avatar_url = COALESCE($2, avatar_url)
+         WHERE id = $3`,
+        [displayName ?? null, avatarUrl ?? null, userId],
       );
     },
 

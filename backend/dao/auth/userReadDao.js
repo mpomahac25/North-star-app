@@ -4,6 +4,7 @@ export function createUserReadDao(db) {
       const result = await db.query(
         `SELECT u.id, u.username, u.email,
                 u.display_name AS "displayName",
+                u.avatar_url AS "avatarUrl",
                 u.is_admin AS "isAdmin",
                 u.email_verified AS "emailVerified"
          FROM oauth_accounts a
@@ -19,7 +20,8 @@ export function createUserReadDao(db) {
         `SELECT id, username, email,
                 email_verified AS "emailVerified",
                 is_admin AS "isAdmin",
-                display_name AS "displayName"
+                display_name AS "displayName",
+                avatar_url AS "avatarUrl"
          FROM users
          WHERE lower(email) = lower($1)
          FOR UPDATE`,
@@ -45,7 +47,8 @@ export function createUserReadDao(db) {
         `SELECT id, username, email, password_hash,
                 email_verified AS "emailVerified",
                 is_admin AS "isAdmin",
-                display_name AS "displayName"
+                display_name AS "displayName",
+                avatar_url AS "avatarUrl"
          FROM users
          WHERE lower(${isEmail ? "email" : "username"}) = lower($1)`,
         [identifier],

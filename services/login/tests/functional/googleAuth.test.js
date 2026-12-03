@@ -107,6 +107,7 @@ describe("Google OAuth HTTP flow", () => {
         sub: "google-subject",
         email: "user@example.test",
         name: "Rio Viewer",
+        picture: "https://lh3.googleusercontent.com/a/rio-viewer",
         email_verified: true,
       }),
     });
@@ -136,6 +137,7 @@ describe("Google OAuth HTTP flow", () => {
       subject: "google-subject",
       email: "user@example.test",
       displayName: "Rio Viewer",
+      avatarUrl: "https://lh3.googleusercontent.com/a/rio-viewer",
     });
     expect(persistenceMocks.createSession).toHaveBeenCalledWith(42, undefined);
     expect(response.headers["set-cookie"].join(" ")).toContain(

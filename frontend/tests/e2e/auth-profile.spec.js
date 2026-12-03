@@ -347,4 +347,69 @@ test.describe("Header authentication controls", () => {
       page.getByRole("link", { name: "Request a verification email" }),
     ).toBeVisible();
   });
+
+  test("shows the assigned profile avatar in the desktop header", async ({
+    page,
+  }) => {
+    await page.route("**/api/auth/me", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          user: {
+            id: 24,
+            username: "cinephile",
+            email: "cinephile@example.test",
+            avatarUrl: "/avatars/avatar-3.svg",
+          },
+        }),
+      }),
+    );
+    await page.route("**/api/movies", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ items: [], total: 0, page: 1, limit: 10 }),
+      }),
+    );
+
+    await page.goto("/");
+
+    const avatar = page.locator(".top-nav-right .top-avatar-image");
+    await expect(avatar).toBeVisible();
+    await expect(avatar).toHaveAttribute("src", "/avatars/avatar-3.svg");
+  });
+
+  test("falls back to the user initial when the avatar image fails to load", async ({
+    page,
+  }) => {
+    await page.route("**/api/auth/me", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          user: {
+            id: 25,
+            username: "viewer",
+            email: "viewer@example.test",
+            avatarUrl: "/avatars/missing-avatar.svg",
+          },
+        }),
+      }),
+    );
+    await page.route("**/api/movies", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ items: [], total: 0, page: 1, limit: 10 }),
+      }),
+    );
+
+    await page.goto("/");
+
+    await expect(page.locator(".top-nav-right .top-avatar-image")).toHaveCount(0);
+    await expect(
+      page.locator(".top-nav-right .top-avatar-placeholder"),
+    ).toHaveText("V");
+  });
 });
