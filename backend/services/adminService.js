@@ -193,9 +193,15 @@ function mapDaoError(errorCode) {
                 409,
                 "SCREENING_OVERLAP",
             );
+        case "SCREENING_STATE_CHANGED":
+            throw new AdminServiceError(
+                "The screening changed during this operation. Refresh and retry.",
+                409,
+                "SCREENING_STATE_CHANGED",
+            );
         case "SCREENING_HAS_SALES":
             throw new AdminServiceError(
-                "Cannot delete a screening that already has sold tickets.",
+                "Cannot delete or replace a screening with customer booking history.",
                 409,
                 "SCREENING_HAS_SALES",
             );
@@ -207,7 +213,7 @@ function mapDaoError(errorCode) {
             );
         case "ROOM_CAPACITY_EXCEEDED":
             throw new AdminServiceError(
-                "Room capacity cannot be smaller than tickets already sold.",
+                "Cannot reduce regular seating capacity while seats are reserved or sold.",
                 409,
                 "ROOM_CAPACITY_EXCEEDED",
             );

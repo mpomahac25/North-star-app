@@ -15,15 +15,22 @@ function paymentValues(overrides = {}) {
     };
 }
 
-function insertPayment(client, schema, overrides = {}) {
+async function insertPayment(client, schema, overrides = {}) {
     const values = paymentValues(overrides);
-    const columns = Object.keys(values);
+    const { booking_id, checkout_attempt_id, ...group } = values;
+    group.stripe_request = JSON.stringify({});
+    const columns = Object.keys(group);
     const placeholders = columns.map((_, index) => `$${index + 1}`);
-
+    const parent = await client.query(
+        `INSERT INTO ${schema}.payment_checkout_groups (${columns.join(', ')})
+         VALUES (${placeholders.join(', ')}) RETURNING *`, Object.values(group)
+    );
+    const row = parent.rows[0];
     return client.query(
-        `INSERT INTO ${schema}.payment_attempts (${columns.join(', ')})
-         VALUES (${placeholders.join(', ')}) RETURNING *`,
-        Object.values(values)
+        `INSERT INTO ${schema}.payment_attempts
+            (id, group_id, booking_id, checkout_attempt_id, amount_cents, currency, expires_at, status)
+         VALUES ($1, $1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+        [row.id, booking_id, checkout_attempt_id, row.amount_cents, row.currency, row.expires_at, row.status]
     );
 }
 
@@ -133,10 +140,10 @@ describe.each(schemas)('V002 payment migration in %s', schema => {
         expect(payment.rows[0].amount_cents).toBe(1250);
 
         const webhook = await insertWebhook(client, schema, {
-            payment_id: payment.rows[0].id
+            payment_group_id: payment.rows[0].id
         });
 
-        expect(webhook.rows[0].payment_id).toBe(payment.rows[0].id);
+        expect(webhook.rows[0].payment_group_id).toBe(payment.rows[0].id);
         expect(webhook.rows[0].processing_status).toBe('received');
     });
 
@@ -290,7 +297,7 @@ describe.each(schemas)('V002 payment migration in %s', schema => {
     test('rejects a webhook referencing a nonexistent payment', async () => {
         await expect(
             insertWebhook(client, schema, {
-                payment_id: randomUUID()
+                payment_group_id: randomUUID()
             })
         ).rejects.toMatchObject({
             code: '23503'

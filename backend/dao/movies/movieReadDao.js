@@ -208,18 +208,19 @@ export async function listNowShowingMovies(database = pool) {
 export async function listUpcomingScreeningsByMovieId(movieId, database = pool) {
     const result = await database.query(
         `SELECT
-        s.id,
-        s.start_time,
-        s.end_time,
-        r.name AS room_name,
-        t.name AS theatre_name,
-        t.city
-     FROM screenings s
-     JOIN rooms r ON r.id = s.room_id
-     JOIN theatres t ON t.id = r.theatre_id
-     WHERE s.movie_id = $1
-       AND s.start_time >= NOW()
-     ORDER BY s.start_time ASC, s.id ASC`,
+            s.id,
+            s.start_time,
+            s.end_time,
+            r.name AS room_name,
+            t.name AS theatre_name,
+            t.city,
+            ROUND(s.ticket_price * 100)::INTEGER AS price_cents
+         FROM screenings s
+         JOIN rooms r ON r.id = s.room_id
+         JOIN theatres t ON t.id = r.theatre_id
+         WHERE s.movie_id = $1
+           AND s.start_time >= NOW()
+         ORDER BY s.start_time ASC, s.id ASC`,
         [movieId],
     );
 
@@ -230,5 +231,6 @@ export async function listUpcomingScreeningsByMovieId(movieId, database = pool) 
         roomName: row.room_name,
         theatreName: row.theatre_name,
         city: row.city,
+        priceCents: row.price_cents,
     }));
 }

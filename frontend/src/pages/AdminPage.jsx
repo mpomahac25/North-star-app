@@ -827,11 +827,11 @@ export default function AdminPage() {
                                                     </td>
                                                     <td>{row.city}</td>
                                                     <td>
-                                                        {row.roomName} ({row.capacity} seats)
+                                                        {row.roomName} ({row.capacity} seats + {row.wheelchairCapacity} wheelchair spaces)
                                                     </td>
                                                     <td>{row.showtime}</td>
                                                     <td>
-                                                        {row.seatsSold} / {row.capacity}
+                                                        {row.seatsSold} / {row.totalCapacity}
                                                     </td>
                                                     <td className="text-right text-gold font-semibold">
                                                         {formatCurrency(row.revenue)}
@@ -869,7 +869,7 @@ export default function AdminPage() {
                                             </span>
                                         </div>
                                         <p className="admin-mobile-card-sub">
-                                            {row.roomName} ({row.capacity} seats)
+                                            {row.roomName} ({row.capacity} seats + {row.wheelchairCapacity} wheelchair spaces)
                                         </p>
                                         <hr className="admin-card-divider" />
                                         <div className="admin-mobile-card-metrics">
@@ -880,7 +880,7 @@ export default function AdminPage() {
                                             <div>
                                                 <span className="admin-mini-label">Seats Sold</span>
                                                 <p className="admin-mini-value">
-                                                    {row.seatsSold} / {row.capacity}
+                                                    {row.seatsSold} / {row.totalCapacity}
                                                 </p>
                                             </div>
                                         </div>

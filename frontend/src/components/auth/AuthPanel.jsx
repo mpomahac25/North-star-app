@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { fetchNowShowingMovies } from "../../api";
 import "./AuthPanel.css";
 
 function GoogleMark() {
@@ -46,6 +47,15 @@ export default function AuthPanel({ mode, onAuthenticated }) {
   const [registrationConflict, setRegistrationConflict] = useState(false);
   const [verificationRequired, setVerificationRequired] = useState(false);
   const [unverifiedEmail, setUnverifiedEmail] = useState("");
+  const [featureMovies, setFeatureMovies] = useState([]);
+  const [featureMovieIndex, setFeatureMovieIndex] = useState(0);
+  const [featureMoviesLoading, setFeatureMoviesLoading] = useState(true);
+  const [featureMoviesUnavailable, setFeatureMoviesUnavailable] =
+    useState(false);
+  const [failedPosterUrls, setFailedPosterUrls] = useState(() => new Set());
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
+  const [isDesktopLayout, setIsDesktopLayout] = useState(false);
+  const featureMovie = featureMovies[featureMovieIndex];
   const verificationEmail = isRegistration
     ? email
     : identifier.includes("@")
@@ -71,6 +81,72 @@ export default function AuthPanel({ mode, onAuthenticated }) {
       met: /[\p{P}\p{S}]/u.test(normalizedPassword),
     },
   ];
+
+  useEffect(() => {
+    let active = true;
+
+    fetchNowShowingMovies()
+      .then((movies) => {
+        if (!Array.isArray(movies)) {
+          throw new Error("Movie catalogue returned an invalid response.");
+        }
+
+        const validMovies = movies.filter(
+          (movie) =>
+            movie &&
+            typeof movie.title === "string" &&
+            movie.title.trim().length > 0,
+        );
+
+        if (active) setFeatureMovies(validMovies);
+      })
+      .catch(() => {
+        if (active) setFeatureMoviesUnavailable(true);
+      })
+      .finally(() => {
+        if (active) setFeatureMoviesLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const motionPreference = window.matchMedia(
+      "(prefers-reduced-motion: reduce)",
+    );
+    const desktopPreference = window.matchMedia("(min-width: 900px)");
+    const updateMotionPreference = () => {
+      setPrefersReducedMotion(motionPreference.matches);
+    };
+    const updateDesktopLayout = () => {
+      setIsDesktopLayout(desktopPreference.matches);
+    };
+
+    updateMotionPreference();
+    updateDesktopLayout();
+    motionPreference.addEventListener("change", updateMotionPreference);
+    desktopPreference.addEventListener("change", updateDesktopLayout);
+    return () => {
+      motionPreference.removeEventListener("change", updateMotionPreference);
+      desktopPreference.removeEventListener("change", updateDesktopLayout);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (featureMovies.length < 2 || prefersReducedMotion || !isDesktopLayout) {
+      return undefined;
+    }
+
+    const timerId = window.setInterval(() => {
+      setFeatureMovieIndex(
+        (currentIndex) => (currentIndex + 1) % featureMovies.length,
+      );
+    }, 5000);
+
+    return () => window.clearInterval(timerId);
+  }, [featureMovies.length, isDesktopLayout, prefersReducedMotion]);
 
   async function handleSubmit(event) {
     event.preventDefault();
@@ -143,155 +219,211 @@ export default function AuthPanel({ mode, onAuthenticated }) {
   return (
     <div className="auth-page">
       <section className="auth-card" aria-labelledby="auth-heading">
-        <p className="auth-eyebrow">RIO THEATERS</p>
-        <h1 id="auth-heading">
-          {isRegistration ? "Create your account" : "Sign in to Rio"}
-        </h1>
-        <p className="auth-intro">
-          {isRegistration
-            ? "Create an account to keep your cinema experience in one place."
-            : "Sign in to continue to your Rio Theaters account."}
-        </p>
-        {hasGoogleAccountConflict && (
-          <p className="auth-notice" role="status">
-            Google sign-in found an existing Rio account for this email. For
-            your security, Google is not linked automatically. Sign in below
-            with that account's username or email and password. If the account
-            is unverified, you can request a verification link after submitting
-            your password.
-          </p>
-        )}
-
-        <form className="auth-form" onSubmit={handleSubmit}>
-          {isRegistration ? (
-            <>
-              <label htmlFor="auth-username">Username</label>
-              <input
-                autoComplete="username"
-                id="auth-username"
-                maxLength={50}
-                onChange={(event) => setUsername(event.target.value)}
-                required
-                value={username}
+        <aside
+          className="auth-feature-panel"
+          aria-labelledby="auth-feature-heading"
+        >
+          <div className="auth-feature-copy">
+            <p className="auth-feature-eyebrow">THE RIO EXPERIENCE</p>
+            <h2 id="auth-feature-heading">
+              Your next great movie night starts here.
+            </h2>
+            <p className="auth-feature-description">
+              Find your film, choose your seat and keep every ticket in one
+              place.
+            </p>
+          </div>
+          {featureMovie?.posterUrl &&
+            !failedPosterUrls.has(featureMovie.posterUrl) && (
+              <img
+                key={
+                  featureMovie.imdbId || featureMovie.id || featureMovie.title
+                }
+                alt=""
+                aria-hidden="true"
+                className="auth-feature-poster"
+                onError={() =>
+                  setFailedPosterUrls((failedUrls) =>
+                    new Set(failedUrls).add(featureMovie.posterUrl),
+                  )
+                }
+                src={featureMovie.posterUrl}
               />
-              <label htmlFor="auth-email">Email</label>
-              <input
-                autoComplete="email"
-                id="auth-email"
-                maxLength={255}
-                onChange={(event) => setEmail(event.target.value)}
-                required
-                type="email"
-                value={email}
-              />
-            </>
-          ) : (
-            <>
-              <label htmlFor="auth-identifier">Username or email</label>
-              <input
-                autoComplete="username"
-                id="auth-identifier"
-                maxLength={255}
-                onChange={(event) => setIdentifier(event.target.value)}
-                required
-                value={identifier}
-              />
-            </>
-          )}
-
-          <label htmlFor="auth-password">Password</label>
-          <input
-            autoComplete={isRegistration ? "new-password" : "current-password"}
-            id="auth-password"
-            maxLength={128}
-            minLength={isRegistration ? 12 : undefined}
-            onChange={(event) => setPassword(event.target.value)}
-            aria-describedby={
-              isRegistration
-                ? "auth-password-hint auth-password-common-hint"
-                : undefined
-            }
-            required
-            type="password"
-            value={password}
-          />
-          {isRegistration && (
-            <>
-              <ul
-                className="auth-password-requirements"
-                id="auth-password-hint"
-              >
-                {passwordRequirements.map(({ label, met }) => (
-                  <li className={met ? "is-met" : ""} key={label}>
-                    {label}
-                  </li>
-                ))}
-              </ul>
-              <p
-                className="auth-password-hint"
-                id="auth-password-common-hint"
-              >
-                Common and predictable passwords are not allowed.
+            )}
+          <div className="auth-feature-caption" aria-live="polite">
+            <span>NOW SHOWING AT RIO</span>
+            {featureMoviesLoading ? (
+              <p>Loading movie highlights…</p>
+            ) : featureMovie ? (
+              <p>
+                {featureMovie.title}
+                {featureMovie.releaseYear
+                  ? ` (${featureMovie.releaseYear})`
+                  : ""}
               </p>
-            </>
+            ) : (
+              <p role={featureMoviesUnavailable ? "alert" : undefined}>
+                {featureMoviesUnavailable
+                  ? "Movie highlights are currently unavailable."
+                  : "No movies with upcoming screenings are available yet."}
+              </p>
+            )}
+          </div>
+        </aside>
+
+        <div className="auth-form-panel">
+          <p className="auth-eyebrow">RIO THEATERS</p>
+          <h1 id="auth-heading">
+            {isRegistration ? "Create your account" : "Sign in to Rio"}
+          </h1>
+          <p className="auth-intro">
+            {isRegistration
+              ? "Create an account to keep your cinema experience in one place."
+              : "Sign in to continue to your Rio Theaters account."}
+          </p>
+          {hasGoogleAccountConflict && (
+            <p className="auth-notice" role="status">
+              Google sign-in found an existing Rio account for this email. For
+              your security, Google is not linked automatically. Sign in below
+              with that account's username or email and password. If the account
+              is unverified, you can request a verification link after
+              submitting your password.
+            </p>
           )}
 
-          {error && (
-            <p className="auth-error" role="alert">
-              {error}
-            </p>
-          )}
-          {registrationConflict && (
-            <p className="auth-helper">
-              Already registered?{" "}
-              <Link to="/login">Sign in to your account</Link>.
-            </p>
-          )}
-          {verificationRequired && (
-            <p className="auth-error">
-              {verificationEmail.trim().includes("@") ? (
-                <Link
-                  to="/verify-email"
-                  state={{ email: verificationEmail.trim() }}
+          <form className="auth-form" onSubmit={handleSubmit}>
+            {isRegistration ? (
+              <>
+                <label htmlFor="auth-username">Username</label>
+                <input
+                  autoComplete="username"
+                  id="auth-username"
+                  maxLength={50}
+                  onChange={(event) => setUsername(event.target.value)}
+                  required
+                  value={username}
+                />
+                <label htmlFor="auth-email">Email</label>
+                <input
+                  autoComplete="email"
+                  id="auth-email"
+                  maxLength={255}
+                  onChange={(event) => setEmail(event.target.value)}
+                  required
+                  type="email"
+                  value={email}
+                />
+              </>
+            ) : (
+              <>
+                <label htmlFor="auth-identifier">Username or email</label>
+                <input
+                  autoComplete="username"
+                  id="auth-identifier"
+                  maxLength={255}
+                  onChange={(event) => setIdentifier(event.target.value)}
+                  required
+                  value={identifier}
+                />
+              </>
+            )}
+
+            <label htmlFor="auth-password">Password</label>
+            <input
+              autoComplete={
+                isRegistration ? "new-password" : "current-password"
+              }
+              id="auth-password"
+              maxLength={128}
+              minLength={isRegistration ? 12 : undefined}
+              onChange={(event) => setPassword(event.target.value)}
+              aria-describedby={
+                isRegistration
+                  ? "auth-password-hint auth-password-common-hint"
+                  : undefined
+              }
+              required
+              type="password"
+              value={password}
+            />
+            {isRegistration && (
+              <>
+                <ul
+                  className="auth-password-requirements"
+                  id="auth-password-hint"
                 >
-                  Request a verification email
-                </Link>
-              ) : (
-                "Use your email address to request another verification link."
-              )}
-            </p>
-          )}
+                  {passwordRequirements.map(({ label, met }) => (
+                    <li className={met ? "is-met" : ""} key={label}>
+                      {label}
+                    </li>
+                  ))}
+                </ul>
+                <p
+                  className="auth-password-hint"
+                  id="auth-password-common-hint"
+                >
+                  Common and predictable passwords are not allowed.
+                </p>
+              </>
+            )}
 
-          <button
-            className="auth-submit-button"
-            disabled={isSubmitting}
-            type="submit"
-          >
-            {isSubmitting
-              ? "Please wait…"
-              : isRegistration
-                ? "Create account"
-                : "Sign in"}
-          </button>
-        </form>
+            {error && (
+              <p className="auth-error" role="alert">
+                {error}
+              </p>
+            )}
+            {registrationConflict && (
+              <p className="auth-helper">
+                Already registered?{" "}
+                <Link to="/login">Sign in to your account</Link>.
+              </p>
+            )}
+            {verificationRequired && (
+              <p className="auth-error">
+                {verificationEmail.trim().includes("@") ? (
+                  <Link
+                    to="/verify-email"
+                    state={{ email: verificationEmail.trim() }}
+                  >
+                    Request a verification email
+                  </Link>
+                ) : (
+                  "Use your email address to request another verification link."
+                )}
+              </p>
+            )}
 
-        <div className="auth-divider" aria-hidden="true">
-          <span>or</span>
+            <button
+              className="auth-submit-button"
+              disabled={isSubmitting}
+              type="submit"
+            >
+              {isSubmitting
+                ? "Please wait…"
+                : isRegistration
+                  ? "Create account"
+                  : "Sign in"}
+            </button>
+          </form>
+
+          <div className="auth-divider" aria-hidden="true">
+            <span>or</span>
+          </div>
+
+          <a className="google-auth-button" href="/api/auth/google">
+            <GoogleMark />
+            <span>
+              {isRegistration ? "Sign up with Google" : "Continue with Google"}
+            </span>
+          </a>
+
+          <p className="auth-switch">
+            {isRegistration ? "Already have an account? " : "New to Rio? "}
+            <Link to={isRegistration ? "/login" : "/register"}>
+              {isRegistration ? "Sign in" : "Create an account"}
+            </Link>
+          </p>
         </div>
-
-        <a className="google-auth-button" href="/api/auth/google">
-          <GoogleMark />
-          <span>
-            {isRegistration ? "Sign up with Google" : "Continue with Google"}
-          </span>
-        </a>
-
-        <p className="auth-switch">
-          {isRegistration ? "Already have an account? " : "New to Rio? "}
-          <Link to={isRegistration ? "/login" : "/register"}>
-            {isRegistration ? "Sign in" : "Create an account"}
-          </Link>
-        </p>
       </section>
     </div>
   );

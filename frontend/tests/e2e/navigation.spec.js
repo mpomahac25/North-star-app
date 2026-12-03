@@ -34,6 +34,34 @@ test.beforeEach(async ({ page }) => {
   );
 });
 
+async function mockSignedInUser(page) {
+  await page.route("**/api/auth/me", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        user: {
+          id: 1,
+          username: "viewer",
+          email: "viewer@example.test",
+          displayName: "Rio Viewer",
+          isAdmin: false,
+        },
+      }),
+    }),
+  );
+}
+
+async function mockSignedOutUser(page) {
+  await page.route("**/api/auth/me", (route) =>
+    route.fulfill({
+      status: 401,
+      contentType: "application/json",
+      body: JSON.stringify({ error: "Not authenticated." }),
+    }),
+  );
+}
+
 test.describe("Navigation", () => {
   test("Desktop navigation works", async ({ page }) => {
     await page.setViewportSize({
@@ -69,11 +97,12 @@ test.describe("Navigation", () => {
     await expect(page).toHaveURL(/\/cart$/);
 
     await expect(
-      page.getByText("Shopping Cart Page (In Progress)"),
+      page.getByRole("heading", { name: "Shopping cart" }),
     ).toBeVisible();
   });
 
   test("Mobile navigation works", async ({ page }) => {
+    await mockSignedOutUser(page);
     await page.setViewportSize({
       width: 390,
       height: 844,
@@ -96,9 +125,8 @@ test.describe("Navigation", () => {
 
     await navigation.getByRole("link", { name: "Profile" }).click();
 
-    await expect(page).toHaveURL(/\/profile$/);
-
-    await expect(page.getByText("Profile Page (In Progress)")).toBeVisible();
+    await expect(page).toHaveURL(/\/login$/);
+    await expect(page.getByLabel("Username or email")).toBeVisible();
 
     await navigation.getByRole("link", { name: "Home" }).click();
 
@@ -106,6 +134,28 @@ test.describe("Navigation", () => {
 
     await expect(
       page.getByRole("heading", { name: "Featured Movies" }),
+    ).toBeVisible();
+  });
+
+  test("Authenticated mobile profile navigation opens the profile page", async ({
+    page,
+  }) => {
+    await mockSignedInUser(page);
+    await page.setViewportSize({
+      width: 390,
+      height: 844,
+    });
+
+    await page.goto("/");
+    const profileLink = page
+      .locator(".bottom-nav")
+      .getByRole("link", { name: "Profile" });
+    await expect(profileLink).toHaveAttribute("href", "/profile");
+    await profileLink.click();
+
+    await expect(page).toHaveURL(/\/profile$/);
+    await expect(
+      page.getByRole("heading", { name: "Profile & settings" }),
     ).toBeVisible();
   });
 
@@ -149,6 +199,7 @@ test.describe("Navigation", () => {
   test("Mobile layout displays the correct navigation and movie carousel", async ({
     page,
   }) => {
+    await mockSignedInUser(page);
     await page.setViewportSize({
       width: 390,
       height: 844,
@@ -158,7 +209,7 @@ test.describe("Navigation", () => {
 
     await expect(page.locator(".bottom-nav")).toBeVisible();
     await expect(page.locator(".top-nav")).toBeHidden();
-    await expect(page.locator(".home-header")).toBeHidden();
+    await expect(page.locator(".home-header")).toBeVisible();
     await expect(page.locator(".search-bar")).toBeVisible();
 
     await expect(page.locator(".movie-card-coming")).toHaveCount(2);
@@ -181,6 +232,7 @@ test.describe("Navigation", () => {
   test("Desktop layout displays the correct navigation and movie grid", async ({
     page,
   }) => {
+    await mockSignedInUser(page);
     await page.setViewportSize({
       width: 1280,
       height: 800,
@@ -190,7 +242,7 @@ test.describe("Navigation", () => {
 
     await expect(page.locator(".top-nav")).toBeVisible();
     await expect(page.locator(".bottom-nav")).toBeHidden();
-    await expect(page.locator(".desktop-greeting")).toBeHidden();
+    await expect(page.locator(".desktop-greeting")).toBeVisible();
     await expect(page.locator(".home-header")).toBeHidden();
 
     await expect(page.locator(".movie-card-coming")).toHaveCount(2);

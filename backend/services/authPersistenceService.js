@@ -16,6 +16,12 @@ function makeUsername(subject) {
   return `google_${hash(subject).slice(0, 40)}`;
 }
 
+function persistenceError(status, message) {
+  const error = new Error(message);
+  error.status = status;
+  return error;
+}
+
 export function createAuthPersistenceService(pool) {
   const sessionReads = createSessionReadDao(pool);
   const sessionWrites = createSessionWriteDao(pool);
@@ -85,6 +91,114 @@ export function createAuthPersistenceService(pool) {
   return {
     createPasswordUser,
     authenticatePasswordUser,
+
+    async updateDisplayName({ sessionToken, displayName }) {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        const user = await createSessionReadDao(
+          client,
+        ).findUserByTokenHashForUpdate(hash(sessionToken));
+        if (!user) {
+          throw persistenceError(401, "Authentication required.");
+        }
+
+        const updatedUser = await createUserWriteDao(client).updateDisplayName({
+          userId: user.id,
+          displayName,
+        });
+        if (!updatedUser) {
+          throw persistenceError(401, "Authentication required.");
+        }
+
+        await client.query("COMMIT");
+        return updatedUser;
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      } finally {
+        client.release();
+      }
+    },
+
+    async requestEmailChange({ sessionToken, newEmail, tokenHash, expiresAt }) {
+      const normalizedEmail = newEmail.trim().toLowerCase();
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        const sessionReads = createSessionReadDao(client);
+        const userReads = createUserReadDao(client);
+        const userWrites = createUserWriteDao(client);
+        const user = await sessionReads.findUserByTokenHashForUpdate(
+          hash(sessionToken),
+        );
+        if (!user) {
+          throw persistenceError(401, "Authentication required.");
+        }
+        if (user.email.toLowerCase() === normalizedEmail) {
+          throw persistenceError(409, "This is already your current email.");
+        }
+
+        const existingEmail = await userReads.findByEmail(normalizedEmail);
+        if (existingEmail && existingEmail.id !== user.id) {
+          throw persistenceError(409, "An account already uses this email.");
+        }
+        const existingPendingEmail =
+          await userReads.findByPendingEmail(normalizedEmail);
+        if (existingPendingEmail && existingPendingEmail.id !== user.id) {
+          throw persistenceError(
+            409,
+            "An email change is already pending for this address.",
+          );
+        }
+
+        const updatedUser = await userWrites.requestEmailChange({
+          userId: user.id,
+          pendingEmail: normalizedEmail,
+          tokenHash,
+          expiresAt,
+        });
+        if (!updatedUser) {
+          throw persistenceError(
+            429,
+            "Please wait before requesting another confirmation email.",
+          );
+        }
+
+        await client.query("COMMIT");
+        return updatedUser;
+      } catch (error) {
+        await client.query("ROLLBACK");
+        if (error.code === "23505") {
+          throw persistenceError(409, "An account already uses this email.");
+        }
+        throw error;
+      } finally {
+        client.release();
+      }
+    },
+
+    cancelEmailChange({ userId, tokenHash }) {
+      return userWrites.cancelEmailChange({ userId, tokenHash });
+    },
+
+    async confirmEmailChange(tokenHash) {
+      try {
+        const user = await userWrites.confirmEmailChange(tokenHash);
+        if (!user) {
+          throw persistenceError(
+            400,
+            "Email confirmation link is invalid or expired.",
+          );
+        }
+        return user;
+      } catch (error) {
+        if (error.code === "23505") {
+          throw persistenceError(409, "An account already uses this email.");
+        }
+        throw error;
+      }
+    },
 
     async findOrCreateGoogleUser({ subject, email, displayName }) {
       const client = await pool.connect();

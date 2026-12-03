@@ -32,6 +32,7 @@ jest.unstable_mockModule("../../db/pool.js", () => ({
 
 const { listAdminSales, listAdminScreenings, listAdminTheatres } =
     await import("../../dao/admin/adminReadDao.js");
+const { listCustomerBookings } = await import("../../dao/booking/bookingReadDao.js");
 
 const {
     deleteAdminRoomById,
@@ -711,7 +712,6 @@ describe("Admin PostgreSQL integration tests", () => {
         );
 
         const theatreId = createdTheatre.theatre.id;
-
         let newRoomId = null;
         let screeningId = null;
 
@@ -761,12 +761,10 @@ describe("Admin PostgreSQL integration tests", () => {
              WHERE id = $1`,
                 [screeningId],
             );
-
             expect(stored.rows[0].room_id).toBe(newRoomId);
 
             // Move the screening to Room 1 in the original theatre.
             const originalRoomId = roomIds["Oulu:Room 1"];
-
             const updated = await updateAdminScreeningById(
                 screeningId,
                 {
@@ -779,7 +777,6 @@ describe("Admin PostgreSQL integration tests", () => {
             );
 
             expect(updated.error).toBeUndefined();
-
             expect(updated.screening).toMatchObject({
                 roomId: originalRoomId,
                 theatreName: "Rio Cinema Oulu",
@@ -794,7 +791,6 @@ describe("Admin PostgreSQL integration tests", () => {
              WHERE id = $1`,
                 [screeningId],
             );
-
             expect(storedAfterUpdate.rows[0].room_id).toBe(originalRoomId);
         } finally {
             if (screeningId !== null) {
@@ -804,7 +800,6 @@ describe("Admin PostgreSQL integration tests", () => {
                 );
 
                 const index = createdScreeningIds.indexOf(screeningId);
-
                 if (index !== -1) {
                     createdScreeningIds.splice(index, 1);
                 }
@@ -859,11 +854,11 @@ describe("Admin PostgreSQL integration tests", () => {
         const ownerRes = await databasePool.query(
             `SELECT id FROM users WHERE username = 'owner' LIMIT 1`,
         );
-        const confirmedRes = await databasePool.query(
-            `SELECT id FROM order_statuses WHERE name = 'confirmed' LIMIT 1`,
+        const paidOrderRes = await databasePool.query(
+            `SELECT id FROM order_statuses WHERE name = 'paid' LIMIT 1`,
         );
-        const reservedRes = await databasePool.query(
-            `SELECT id FROM reservation_statuses WHERE name = 'reserved' LIMIT 1`,
+        const paidSeatRes = await databasePool.query(
+            `SELECT id FROM reservation_statuses WHERE name = 'paid' LIMIT 1`,
         );
         const cancelledRes = await databasePool.query(
             `SELECT id FROM reservation_statuses WHERE name = 'cancelled' LIMIT 1`,
@@ -871,17 +866,17 @@ describe("Admin PostgreSQL integration tests", () => {
 
         const orderRes = await databasePool.query(
             `INSERT INTO orders (user_id, status_id) VALUES ($1, $2) RETURNING id`,
-            [ownerRes.rows[0].id, confirmedRes.rows[0].id],
+            [ownerRes.rows[0].id, paidOrderRes.rows[0].id],
         );
         const orderId = orderRes.rows[0].id;
         createdOrderIds.push(orderId);
 
         await databasePool.query(
-            `INSERT INTO reservations (order_id, screening_id, seat_row, seat_number, status_id, price)
+            `INSERT INTO reservations (order_id, screening_id, seat_row, seat_number, status_id, price, released_at)
              VALUES
-               ($1, $2, 3, 4, $3, 14.95),
-               ($1, $2, 3, 5, $4, 14.95)`,
-            [orderId, screeningId, reservedRes.rows[0].id, cancelledRes.rows[0].id],
+               ($1, $2, 3, 25, $3, 14.95, NULL),
+               ($1, $2, 3, 26, $4, 14.95, NOW())`,
+            [orderId, screeningId, paidSeatRes.rows[0].id, cancelledRes.rows[0].id],
         );
 
         const salesWithCustomer = await listAdminSales(databasePool);
@@ -898,9 +893,10 @@ describe("Admin PostgreSQL integration tests", () => {
 
         await databasePool.query(
             `INSERT INTO reservations (order_id, screening_id, seat_row, seat_number, status_id, price)
-             SELECT $1, $2, 2 + (g / 20), 1 + (g % 20), $3, 14.95
-             FROM generate_series(0, 104) AS g`,
-            [orderId, screeningId, reservedRes.rows[0].id],
+             SELECT $1, $2, 1 + ((g - 1) / 10),
+                    CASE WHEN g >= 13 THEN g + 1 ELSE g END, $3, 14.95
+             FROM generate_series(2, 111) AS g`,
+            [orderId, screeningId, paidSeatRes.rows[0].id],
         );
 
         const blockedMove = await updateAdminScreeningById(
@@ -924,6 +920,156 @@ describe("Admin PostgreSQL integration tests", () => {
 
         const remaining = await listAdminScreenings(databasePool);
         expect(remaining.some((s) => s.id === screeningId)).toBe(false);
+    });
+
+    test("sales exclude unpaid, released and moved seats and use paid ticket prices", async () => {
+        const screening = await createPricingTestScreening(
+            testMovieId,
+            roomIds["Oulu:Room 1"],
+            futureIsoDate(70),
+            "18:00",
+        );
+        const client = await databasePool.connect();
+
+        try {
+            await client.query("BEGIN");
+
+            async function addOrder(status, amountCents) {
+                const result = await client.query(
+                    `INSERT INTO orders (screening_id, guest_email, status_id, amount_cents, currency)
+                     SELECT $1, $2, id, $3, 'eur' FROM order_statuses WHERE name = $4
+                     RETURNING id`,
+                    [screening.id, `${randomUUID()}@example.test`, amountCents, status],
+                );
+                return result.rows[0].id;
+            }
+
+            async function addSeat(orderId, status, row, number, price, released = false) {
+                await client.query(
+                    `INSERT INTO reservations (
+                        order_id, screening_id, seat_row, seat_number, status_id, price, released_at
+                     )
+                     SELECT $1, $2, $3, $4, id, $5, $6
+                     FROM reservation_statuses WHERE name = $7`,
+                    [orderId, screening.id, row, number, price, released ? new Date() : null, status],
+                );
+            }
+
+            const paidOrder = await addOrder("paid", 1950);
+            await addSeat(paidOrder, "paid", 3, 25, 13);
+            await addSeat(paidOrder, "paid", 0, 1, 6.5);
+            await addSeat(paidOrder, "moved", 3, 24, 13, true);
+
+            const statuses = ["held", "reserved", "pending_payment", "expired", "failed", "cancelled"];
+            for (const [index, status] of statuses.entries()) {
+                const orderId = await addOrder(status, 1300);
+                await addSeat(orderId, status, 4, 32 + index, 13, index >= 3);
+            }
+
+            const sales = await listAdminSales(client);
+            expect(sales.find((item) => item.id === screening.id)).toMatchObject({
+                seatsSold: 2,
+                revenue: 19.5,
+            });
+        } finally {
+            await client.query("ROLLBACK");
+            client.release();
+        }
+    });
+
+    test("customer history exposes the complete payment group only to its owner", async () => {
+        const screening = await createPricingTestScreening(
+            testMovieId,
+            roomIds["Oulu:Room 1"],
+            futureIsoDate(71),
+            "18:00",
+        );
+        const client = await databasePool.connect();
+
+        try {
+            await client.query("BEGIN");
+
+            async function addUser() {
+                const suffix = randomUUID().replaceAll("-", "");
+                const result = await client.query(
+                    `INSERT INTO users (username, email, password_hash)
+                     VALUES ($1, $2, NULL) RETURNING id`,
+                    [`customer_${suffix.slice(0, 12)}`, `${suffix}@example.test`],
+                );
+                return result.rows[0].id;
+            }
+
+            const firstUser = await addUser();
+            const otherUser = await addUser();
+            const groupId = randomUUID();
+            const expiresAt = new Date(Date.now() + 600000);
+
+            await client.query(
+                `INSERT INTO payment_checkout_groups (
+                    id, stripe_session_id, amount_cents, currency, status, expires_at
+                 ) VALUES ($1, 'cs_test_history', 2600, 'eur', 'pending_payment', $2)`,
+                [groupId, expiresAt],
+            );
+
+            async function addBooking(userId, seatNumber) {
+                const attemptId = randomUUID();
+                const order = await client.query(
+                    `INSERT INTO orders (
+                        user_id, screening_id, status_id, amount_cents, currency,
+                        checkout_attempt_id, payment_expires_at
+                     ) SELECT $1, $2, id, 1300, 'eur', $3, $4
+                       FROM order_statuses WHERE name = 'pending_payment'
+                       RETURNING id`,
+                    [userId, screening.id, attemptId, expiresAt],
+                );
+                const bookingId = order.rows[0].id;
+
+                await client.query(
+                    `INSERT INTO reservations (
+                        order_id, screening_id, seat_row, seat_number, status_id, price
+                     ) SELECT $1, $2, 3, $3, id, 13
+                       FROM reservation_statuses WHERE name = 'pending_payment'`,
+                    [bookingId, screening.id, seatNumber],
+                );
+                await client.query(
+                    `INSERT INTO payment_attempts (
+                        id, group_id, booking_id, checkout_attempt_id, amount_cents, currency, status, expires_at
+                     ) VALUES ($1, $2, $3, $4, 1300, 'eur', 'pending_payment', $5)`,
+                    [randomUUID(), groupId, bookingId, attemptId, expiresAt],
+                );
+                return bookingId;
+            }
+
+            const first = await addBooking(firstUser, 25);
+            const second = await addBooking(firstUser, 26);
+            const history = await listCustomerBookings(firstUser, client);
+
+            expect(history.map((item) => item.bookingId).sort((a, b) => a - b)).toEqual([first, second]);
+            expect(history[0].paymentGroup).toMatchObject({
+                paymentGroupId: groupId,
+                bookingIds: [first, second],
+                stripeSessionId: "cs_test_history",
+                status: "pending_payment",
+            });
+            expect(history[0].tickets).toHaveLength(1);
+            expect(history[0].tickets[0]).toMatchObject({ priceCents: 1300, status: "pending_payment" });
+            expect(await listCustomerBookings(otherUser, client)).toEqual([]);
+
+            // A group containing another customer's order must not disclose
+            // its other booking references or Stripe session through history.
+            await client.query("UPDATE orders SET user_id = $1 WHERE id = $2", [otherUser, second]);
+            const ownHistory = await listCustomerBookings(firstUser, client);
+            expect(ownHistory).toHaveLength(1);
+            expect(ownHistory[0].bookingId).toBe(first);
+            expect(ownHistory[0].paymentGroup).toBeNull();
+            const otherHistory = await listCustomerBookings(otherUser, client);
+            expect(otherHistory).toHaveLength(1);
+            expect(otherHistory[0].bookingId).toBe(second);
+            expect(otherHistory[0].paymentGroup).toBeNull();
+        } finally {
+            await client.query("ROLLBACK");
+            client.release();
+        }
     });
 
     test("concurrent screening creation allows only one request", async () => {

@@ -1,16 +1,14 @@
-/* This file will handle the following:
- *  - create and configure express instance
- *  - register and configure middleware and API routes
- *  - configure request validation
- *  - export express app
- */
-
 import express from "express";
 import { pool } from "./db/pool.js";
 import { createAuthPersistenceService } from "./services/authPersistenceService.js";
 import { createInternalAuthRouter } from "./routes/internalAuthRoutes.js";
 import { createAuthServiceProxy } from "./routes/authServiceProxy.js";
 import { requireAdmin } from "./middleware/requireAdmin.js";
+import { createPaymentRouter } from "./routes/paymentRoutes.js";
+import { createPaymentWebhookRouter } from "./routes/paymentWebhookRoutes.js";
+import { createBookingRouter } from "./routes/bookingRoutes.js";
+import { createInternalMaintenanceRouter } from "./routes/internalMaintenanceRoutes.js";
+
 import {
   getNowShowingMovies,
   getComingSoonMovies,
@@ -18,6 +16,7 @@ import {
   getUpcomingMovieScreenings,
   getStoredMovieByImdbId,
   getMovieList,
+  getTheatres,
   MovieCatalogError,
 } from "./services/movieCatalogService.js";
 
@@ -47,37 +46,28 @@ const MOVIES_API_URL = process.env.MOVIES_API_URL || "http://localhost:3005";
 // through unchanged, including OAuth callback and session cookies.
 app.use("/api/auth", createAuthServiceProxy());
 
+app.use(createPaymentWebhookRouter());
 app.use(express.json());
 
+app.use(createBookingRouter());
+app.use(createPaymentRouter());
+app.use(createInternalMaintenanceRouter());
+
 app.get("/api/live", (req, res) => {
-  res.json({
-    status: "alive",
-    service: SERVICE_IDENTIFIER,
-  });
+    res.json({ status: "alive", service: SERVICE_IDENTIFIER });
 });
 
 app.get("/api/health", (req, res) => {
-  res.json({
-    status: "ok",
-    service: SERVICE_IDENTIFIER,
-  });
+    res.json({ status: "ok", service: SERVICE_IDENTIFIER });
 });
 
 app.get("/api/ready", async (req, res) => {
-  try {
-    await pool.query("SELECT 1");
-    return res.json({
-      status: "ready",
-      service: SERVICE_IDENTIFIER,
-      database: "ready",
-    });
-  } catch {
-    return res.status(503).json({
-      status: "not-ready",
-      service: SERVICE_IDENTIFIER,
-      database: "unavailable",
-    });
-  }
+    try {
+        await pool.query("SELECT 1");
+        return res.json({ status: "ready", service: SERVICE_IDENTIFIER, database: "ready" });
+    } catch {
+        return res.status(503).json({ status: "not-ready", service: SERVICE_IDENTIFIER, database: "unavailable" });
+    }
 });
 
 app.use(
@@ -86,27 +76,24 @@ app.use(
 );
 
 app.get("/api/movies/coming-soon", async (req, res) => {
-  const year = req.query.year === undefined ? 2026 : Number(req.query.year);
-  if (!Number.isInteger(year) || year < 1888 || year > 2100) {
-    return res.status(400).json({
-      error: {
-        code: "INVALID_RELEASE_YEAR",
-        message: 'Query parameter "year" must be a year from 1888 to 2100.',
-      },
-    });
-  }
+    const year = req.query.year === undefined ? 2026 : Number(req.query.year);
+    if (!Number.isInteger(year) || year < 1888 || year > 2100) {
+        return res.status(400).json({
+            error: {
+                code: "INVALID_RELEASE_YEAR",
+                message: 'Query parameter "year" must be a year from 1888 to 2100.'
+            }
+        });
+    }
 
-  try {
-    return res.json(await getComingSoonMovies(year));
-  } catch (error) {
-    console.error("Could not load Coming Soon movies from PostgreSQL:", error);
-    return res.status(500).json({
-      error: {
-        code: "MOVIE_CATALOG_READ_FAILED",
-        message: "Could not load movies from the database.",
-      },
-    });
-  }
+    try {
+        return res.json(await getComingSoonMovies(year));
+    } catch (error) {
+        console.error("Could not load Coming Soon movies from PostgreSQL:", error);
+        return res.status(500).json({
+            error: { code: "MOVIE_CATALOG_READ_FAILED", message: "Could not load movies from the database." }
+        });
+    }
 });
 
 // MUST BE KEPT BEFORE /api/movies/:id
@@ -126,57 +113,33 @@ app.get("/api/movies/now-showing", async (req, res) => {
 });
 
 app.get("/api/movies", async (req, res) => {
-  const page = req.query.page === undefined ? 1 : Number(req.query.page);
-  const limit = req.query.limit === undefined ? 20 : Number(req.query.limit);
-  const query =
-    typeof req.query.q === "string" ? req.query.q.trim() : undefined;
-  const releaseYear =
-    req.query.year === undefined ? undefined : Number(req.query.year);
+    const page = req.query.page === undefined ? 1 : Number(req.query.page);
+    const limit = req.query.limit === undefined ? 20 : Number(req.query.limit);
+    const query = typeof req.query.q === "string" ? req.query.q.trim() : undefined;
+    const releaseYear = req.query.year === undefined ? undefined : Number(req.query.year);
 
-  if (!Number.isInteger(page) || page < 1) {
-    return res.status(400).json({
-      error: {
-        code: "INVALID_PAGE",
-        message: "Page must be a positive integer.",
-      },
-    });
-  }
-  if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
-    return res.status(400).json({
-      error: {
-        code: "INVALID_LIMIT",
-        message: "Limit must be between 1 and 100.",
-      },
-    });
-  }
-  if (query !== undefined && query.length > 100) {
-    return res.status(400).json({
-      error: {
-        code: "INVALID_QUERY",
-        message: "Search query cannot exceed 100 characters.",
-      },
-    });
-  }
-  if (
-    releaseYear !== undefined &&
-    (!Number.isInteger(releaseYear) || releaseYear < 1888 || releaseYear > 2100)
-  ) {
-    return res.status(400).json({
-      error: {
-        code: "INVALID_RELEASE_YEAR",
-        message: "Year must be from 1888 to 2100.",
-      },
-    });
-  }
-  try {
-    const options = {
-      query: query || undefined,
-      releaseYear,
-      limit,
-      offset: (page - 1) * limit,
-    };
+    if (!Number.isInteger(page) || page < 1) {
+        return res.status(400).json({ error: { code: "INVALID_PAGE", message: "Page must be a positive integer." } });
+    }
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+        return res.status(400).json({ error: { code: "INVALID_LIMIT", message: "Limit must be between 1 and 100." } });
+    }
+    if (query !== undefined && query.length > 100) {
+        return res.status(400).json({ error: { code: "INVALID_QUERY", message: "Search query cannot exceed 100 characters." } });
+    }
+    if (releaseYear !== undefined && (!Number.isInteger(releaseYear) || releaseYear < 1888 || releaseYear > 2100)) {
+        return res.status(400).json({ error: { code: "INVALID_RELEASE_YEAR", message: "Year must be from 1888 to 2100." } });
+    }
 
-    let result = await getMovieList(options);
+    try {
+        const options = {
+            query: query || undefined,
+            releaseYear,
+            limit,
+            offset: (page - 1) * limit
+        };
+
+        let result = await getMovieList(options);
 
     return res.json({ ...result, page, limit });
   } catch (error) {
@@ -305,6 +268,20 @@ app.get("/api/movies/:id/screenings", async (req, res) => {
   }
 });
 
+app.get("/api/theatres", async (req, res) => {
+  try {
+    const theatres = await getTheatres();
+    return res.json(theatres);
+  } catch (error) {
+    console.error("Could not load theatres from PostgreSQL:", error);
+    return res.status(500).json({
+      error: {
+        code: "THEATRES_READ_FAILED",
+        message: "Could not load theatres from the database.",
+      },
+    });
+  }
+});
 
 // --- ADMIN DASHBOARD ROUTES ---
 
@@ -707,12 +684,9 @@ app.delete("/api/admin/screenings/:id", async (req, res) => {
 
 // MUST BE KEPT AFTER ALL ROUTES!!!
 app.use((req, res) => {
-  res.status(404).json({
-    error: {
-      code: "ROUTE_NOT_FOUND",
-      message: "The requested API route does not exist.",
-    },
-  });
+    res.status(404).json({
+        error: { code: "ROUTE_NOT_FOUND", message: "The requested API route does not exist." }
+    });
 });
 
 export default app;
