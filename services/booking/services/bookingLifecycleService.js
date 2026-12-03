@@ -43,8 +43,7 @@ export function assertBookingAccess(booking, { customer = null, guestToken = nul
     }
 }
 
-// Booking service owns the entire decision. Backend supplies a transactionally
-// consistent snapshot and persists the resulting order/reservations.
+// Booking service owns the entire decision. Backend supplies a transactionally consistent snapshot and persists the resulting order/reservations.
 export function planBookingCreation({
     booking = {}, screening = {}, occupiedSeats = [],
     previousPaidTicketCount = 0, customerExists = true,
@@ -81,9 +80,28 @@ export function planBookingCreation({
         if (userId == null) {
             fail(403, "REGISTRATION_REQUIRED", "An account is required to reserve seats and pay later.");
         }
-        if (seats.length > MAX_PAY_LATER_TICKETS) {
-            fail(409, "IMMEDIATE_PAYMENT_REQUIRED", "Reservations containing more than six tickets require immediate payment.");
+
+        const cartTicketCount = booking.cartTicketCount ?? seats.length;
+
+        if (
+            !Number.isSafeInteger(cartTicketCount) ||
+            cartTicketCount < seats.length
+        ) {
+            fail(
+                400,
+                "INVALID_TICKET_COUNT",
+                "The reservation ticket count is invalid."
+            );
         }
+
+        if (cartTicketCount > MAX_PAY_LATER_TICKETS) {
+            fail(
+                409,
+                "IMMEDIATE_PAYMENT_REQUIRED",
+                "Reservations containing more than six tickets require immediate payment."
+            );
+        }
+
         if (currentTime >= reservationCutoff) {
             fail(409, "RESERVATION_DEADLINE_PASSED", "Reservations must be paid at least two hours before the screening.");
         }

@@ -1,55 +1,86 @@
+import {
+    estimateCartPrice,
+    isValidTicketPrice
+} from "./cartPricing.js";
+
 export const CART_STORAGE_KEY = "rio_cart_items";
 const CART_CHANGE_EVENT = "rio_cart_items_changed";
 
 export function normalizeCartItem(item) {
-  if (
-    !item ||
-    typeof item !== "object" ||
-    item.screeningId == null ||
-    item.movieId == null ||
-    typeof item.movieTitle !== "string" ||
-    !item.movieTitle.trim() ||
-    !Array.isArray(item.seats) ||
-    !Number.isSafeInteger(item.priceCents) ||
-    item.priceCents < 0
-  ) {
-    return null;
-  }
+    if (
+        !item ||
+        typeof item !== "object" ||
+        item.screeningId == null ||
+        item.movieId == null ||
+        typeof item.movieTitle !== "string" ||
+        !item.movieTitle.trim() ||
+        !Array.isArray(item.seats) ||
+        !Number.isSafeInteger(item.priceCents) ||
+        item.priceCents < 0
+    ) {
+        return null;
+    }
 
-  const seats = [];
-  const seatKeys = new Set();
-  for (const seat of item.seats) {
-      if (
-          !Number.isSafeInteger(seat?.row) ||
-          seat.row < 0 ||
-          !Number.isSafeInteger(seat?.number) ||
-          seat.number <= 0 ||
-          (seat.row === 0 && seat.number > 10)
-      ) {
-          return null;
-      }
+    const seats = [];
+    const seatKeys = new Set();
 
-    const key = `${seat.row}:${seat.number}`;
-    if (seatKeys.has(key)) return null;
-    seatKeys.add(key);
-    seats.push({ row: seat.row, number: seat.number });
-  }
-  if (seats.length === 0) return null;
+    for (const seat of item.seats) {
+        if (
+            !Number.isSafeInteger(seat?.row) ||
+            seat.row < 0 ||
+            !Number.isSafeInteger(seat?.number) ||
+            seat.number <= 0 ||
+            (seat.row === 0 && seat.number > 10)
+        ) {
+            return null;
+        }
 
-  return {
-    id: String(item.id || `screening-${item.screeningId}`),
-    screeningId: String(item.screeningId),
-    movieId: String(item.movieId),
-    movieTitle: item.movieTitle.trim(),
-    posterUrl: typeof item.posterUrl === "string" ? item.posterUrl : null,
-    theatre:
-      typeof item.theatre === "string" && item.theatre.trim()
-        ? item.theatre.trim()
-        : "Rio Cinema",
-    showtime: typeof item.showtime === "string" ? item.showtime : "",
-    seats,
-    priceCents: item.priceCents,
-  };
+        const ticketType = seat.ticketType ?? "adult";
+
+        if (!["adult", "child"].includes(ticketType)) {
+            return null;
+        }
+
+        const key = `${seat.row}:${seat.number}`;
+
+        if (seatKeys.has(key)) return null;
+
+        seatKeys.add(key);
+
+        seats.push({
+            row: seat.row,
+            number: seat.number,
+            ticketType
+        });
+    }
+
+    if (seats.length === 0) return null;
+
+    const unitPriceCents = isValidTicketPrice(item.unitPriceCents)
+        ? item.unitPriceCents
+        : null;
+
+    return {
+        id: String(item.id || `screening-${item.screeningId}`),
+        screeningId: String(item.screeningId),
+        movieId: String(item.movieId),
+        movieTitle: item.movieTitle.trim(),
+        posterUrl: typeof item.posterUrl === "string"
+            ? item.posterUrl
+            : null,
+        theatre:
+            typeof item.theatre === "string" && item.theatre.trim()
+                ? item.theatre.trim()
+                : "Rio Cinema",
+        showtime: typeof item.showtime === "string"
+            ? item.showtime
+            : "",
+        seats,
+        unitPriceCents,
+        priceCents: unitPriceCents !== null
+            ? estimateCartPrice(seats, unitPriceCents)
+            : item.priceCents
+    };
 }
 
 export function normalizeCartItems(items) {

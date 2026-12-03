@@ -24,8 +24,7 @@ export class BookingPersistenceError extends Error {
     }
 }
 
-// Backend owns the DB transaction, locks and writes. The booking microservice
-// makes all booking creation, pricing, seat and reservation decisions.
+// Backend owns the DB transaction, locks and writes. The booking microservice makes all booking creation, pricing, seat and reservation decisions.
 export async function createHeldBooking(booking, {
     transaction = withBookingTransaction,
     findScreening = findScreeningForBookingForUpdate,
@@ -104,6 +103,118 @@ export async function createHeldBooking(booking, {
     });
 }
 
+export async function createHeldBookingBatch({
+    items,
+    email,
+    userId = null,
+    mode = "checkout"
+} = {}, {
+    transaction = withBookingTransaction,
+    lockScreening = findScreeningForBookingForUpdate,
+    createBooking = createHeldBooking,
+    plan = planBookingCreation,
+    now = Date.now
+} = {}) {
+    if (
+        !Array.isArray(items) ||
+        items.length === 0 ||
+        items.length > 20
+    ) {
+        throw new BookingPersistenceError(
+            400,
+            "INVALID_BOOKING_BATCH",
+            "A booking batch must contain between 1 and 20 screenings."
+        );
+    }
+
+    const screeningIds = new Set();
+    let cartTicketCount = 0;
+
+    for (const item of items) {
+        if (
+            !Number.isSafeInteger(item?.screeningId) ||
+            item.screeningId < 1 ||
+            item.screeningId > 2147483647 ||
+            !Array.isArray(item.seats) ||
+            item.seats.length === 0
+        ) {
+            throw new BookingPersistenceError(
+                400,
+                "INVALID_BOOKING_BATCH",
+                "One or more cart items are invalid."
+            );
+        }
+
+        if (screeningIds.has(item.screeningId)) {
+            throw new BookingPersistenceError(
+                400,
+                "DUPLICATE_SCREENING",
+                "Each screening may appear only once in the cart."
+            );
+        }
+
+        screeningIds.add(item.screeningId);
+        cartTicketCount += item.seats.length;
+    }
+
+    return transaction(async client => {
+        const screenings = new Map();
+
+        // Acquire all screening locks in a consistent order.
+        const orderedIds = [...screeningIds].sort((a, b) => a - b);
+
+        for (const screeningId of orderedIds) {
+            const screening = await lockScreening(screeningId, client);
+
+            if (!screening) {
+                throw new BookingPersistenceError(
+                    404,
+                    "SCREENING_NOT_FOUND",
+                    `Screening ${screeningId} was not found.`
+                );
+            }
+
+            screenings.set(screeningId, screening);
+        }
+
+        const currentTime = now();
+        const bookings = [];
+
+        for (const item of items) {
+            const result = await createBooking({
+                screeningId: item.screeningId,
+                email,
+                userId,
+                seats: item.seats,
+                mode,
+                cartTicketCount
+            }, {
+                // Reuse the outer transaction rather than starting
+                // a separate transaction for every booking.
+                transaction: operation => operation(client),
+                findScreening: async id => screenings.get(id),
+                plan,
+                now: () => currentTime
+            });
+
+            bookings.push(result);
+        }
+
+        return {
+            mode,
+            bookings,
+            currency: "eur",
+            amountCents: bookings.reduce(
+                (total, booking) => total + booking.amountCents,
+                0
+            ),
+            holdExpiresAt: mode === "checkout"
+                ? bookings[0].holdExpiresAt
+                : null
+        };
+    });
+}
+
 export async function preparePersistedBookingCheckout(bookingId, {
     transaction = withBookingTransaction,
     findBooking = findBookingById,
@@ -159,9 +270,7 @@ export async function preparePersistedBookingCheckout(bookingId, {
     });
 }
 
-
-// The booking microservice authorizes cancellation and decides whether it is
-// allowed. The backend performs only locking and the atomic database update.
+// The booking microservice authorizes cancellation and decides whether it is allowed. The backend performs only locking and the atomic database update.
 export async function cancelBooking(bookingId, {
     customer = null,
     guestToken = null
@@ -289,7 +398,6 @@ export async function changeBookingSeats(bookingId, selectedSeats, { customer = 
     });
 }
 
-
 export async function synchronizeBookingPayment({ bookingId, checkoutAttemptId, status }, {
     findBooking = findBookingById,
     lockBooking = findBookingByIdForUpdate,
@@ -349,7 +457,6 @@ export async function synchronizeBookingPayment({ bookingId, checkoutAttemptId, 
         return { bookingId, status };
     });
 }
-
 
 export async function getScreeningSeatAvailability(screeningId, {
     transaction = withBookingTransaction,

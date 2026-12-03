@@ -21,9 +21,13 @@ import {
 
 import { formatSeatSummary } from "../utils/seatMapLayout";
 
+import {
+    estimateCartPrice,
+    isValidTicketPrice,
+} from "../utils/cartPricing";
+
 import "./CartPage.css";
 
-const SERVICE_FEE_CENTS = 99;
 const euro = new Intl.NumberFormat("fi-FI", {
   style: "currency",
   currency: "EUR",
@@ -33,7 +37,7 @@ function formatCurrency(cents) {
   return euro.format(cents / 100);
 }
 
-function CartItem({ item, onRemove }) {
+function CartItem({ item, onRemove, onTicketTypeChange }) {
   return (
     <article className="cart-item">
       {item.posterUrl ? (
@@ -68,6 +72,38 @@ function CartItem({ item, onRemove }) {
         <p className="cart-item-seats">
           {formatSeatSummary(item.seats)} · {item.seats.length} tickets
         </p>
+        <div className="cart-ticket-types">
+            {item.seats.map((seat) => {
+                const seatLabel = seat.row === 0
+                    ? `Wheelchair W${seat.number}`
+                    : `Row ${seat.row}, seat ${seat.number}`;
+
+                return (
+                    <label
+                        className="cart-ticket-type"
+                        key={`${seat.row}:${seat.number}`}
+                    >
+                        <span>{seatLabel}</span>
+
+                        <select
+                            aria-label={`Ticket type for ${seatLabel} in ${item.movieTitle}`}
+                            value={seat.ticketType}
+                            disabled={!isValidTicketPrice(item.unitPriceCents)}
+                            onChange={(event) =>
+                                onTicketTypeChange(
+                                    item.id,
+                                    seat,
+                                    event.target.value,
+                                )
+                            }
+                        >
+                            <option value="adult">Adult</option>
+                            <option value="child">Child (12 or under)</option>
+                        </select>
+                    </label>
+                );
+            })}
+        </div>
         <div className="cart-item-actions">
           <Link
             className="cart-text-link"
@@ -105,7 +141,7 @@ function CheckoutPanel({ items, totalCents }) {
         Review your bookings and continue to checkout.
       </p>
       <div className="checkout-total">
-        <span>Total</span>
+        <span>Estimated total</span>
         <strong>{formatCurrency(totalCents)}</strong>
       </div>
       <Link
@@ -172,10 +208,13 @@ export default function CartPage() {
             }
             return {
               movieId,
-              screeningIds: new Set(
+              screeningIds: new Map(
                 screenings
-                  .filter((screening) => screening?.id != null)
-                  .map((screening) => String(screening.id)),
+                    .filter((screening) => screening?.id != null)
+                    .map((screening) => [
+                        String(screening.id),
+                        screening,
+                    ]),
               ),
             };
           } catch {
@@ -211,6 +250,49 @@ export default function CartPage() {
         );
       }
 
+      const repricedItems = itemsRef.current.map((item) => {
+        const screening = verifiedScreenings
+            .get(item.movieId)
+            ?.get(item.screeningId);
+
+        const unitPriceCents = screening?.priceCents;
+
+        if (!isValidTicketPrice(unitPriceCents)) {
+            return item;
+        }
+
+        const priceCents = estimateCartPrice(
+            item.seats,
+            unitPriceCents,
+        );
+
+        if (
+            unitPriceCents === item.unitPriceCents &&
+            priceCents === item.priceCents
+        ) {
+            return item;
+        }
+
+        return {
+            ...item,
+            unitPriceCents,
+            priceCents,
+        };
+      });
+
+      if (
+        repricedItems.some(
+            (item, index) => item !== itemsRef.current[index],
+        )
+      ) {
+        itemsRef.current = repricedItems;
+        setItems(repricedItems);
+
+        if (!saveCartItems(repricedItems)) {
+            setStorageWarning(true);
+        }
+      }
+
       const unverifiedCount = results.filter(
         (result) => result.screeningIds === null,
       ).length;
@@ -233,12 +315,46 @@ export default function CartPage() {
     (count, item) => count + item.seats.length,
     0,
   );
-  const subtotalCents = items.reduce(
+  const totalCents = items.reduce(
     (total, item) => total + item.priceCents,
     0,
   );
-  const serviceFeeCents = items.length ? SERVICE_FEE_CENTS : 0;
-  const totalCents = subtotalCents + serviceFeeCents;
+
+  function updateTicketType(itemId, selectedSeat, ticketType) {
+    if (!["adult", "child"].includes(ticketType)) return;
+
+    const nextItems = itemsRef.current.map((item) => {
+        if (
+            item.id !== itemId ||
+            !isValidTicketPrice(item.unitPriceCents)
+        ) {
+            return item;
+        }
+
+        const seats = item.seats.map((seat) =>
+            seat.row === selectedSeat.row &&
+                seat.number === selectedSeat.number
+                ? { ...seat, ticketType }
+                : seat,
+        );
+
+        return {
+            ...item,
+            seats,
+            priceCents: estimateCartPrice(
+                seats,
+                item.unitPriceCents,
+            ),
+        };
+    });
+
+    itemsRef.current = nextItems;
+    setItems(nextItems);
+
+    if (!saveCartItems(nextItems)) {
+        setStorageWarning(true);
+    }
+  }
 
   function removeItem(itemId) {
     const nextItems = items.filter((item) => item.id !== itemId);
@@ -283,7 +399,7 @@ export default function CartPage() {
           <div className="cart-bookings-column">
             <section className="cart-items" aria-label="Your bookings">
               {items.map((item) => (
-                <CartItem item={item} key={item.id} onRemove={removeItem} />
+                <CartItem item={item} key={item.id} onRemove={removeItem} onTicketTypeChange={updateTicketType}/>
               ))}
             </section>
 
@@ -293,19 +409,16 @@ export default function CartPage() {
             >
               <h2 id="order-summary-title">Order summary</h2>
               <dl className="order-summary-lines">
-                <div>
-                  <dt>Subtotal</dt>
-                  <dd>{formatCurrency(subtotalCents)}</dd>
-                </div>
-                <div>
-                  <dt>Service fee</dt>
-                  <dd>{formatCurrency(serviceFeeCents)}</dd>
-                </div>
                 <div className="order-total">
-                  <dt>Total</dt>
-                  <dd>{formatCurrency(totalCents)}</dd>
+                    <dt>Estimated total</dt>
+                    <dd>{formatCurrency(totalCents)}</dd>
                 </div>
               </dl>
+
+              <p className="cart-reminder">
+                Final prices, including any loyalty discounts, are calculated
+                when your seats are reserved.
+              </p>
             </section>
 
             <p className="cart-reminder">

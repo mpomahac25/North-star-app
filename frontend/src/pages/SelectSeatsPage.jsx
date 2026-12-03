@@ -30,9 +30,13 @@ import {
 
 import { useSeatSelection } from "../utils/useSeatSelection";
 import { addCartItem, loadCartItems } from "../utils/cartStorage";
-import "./SelectSeatsPage.css";
 
-const DEFAULT_UNIT_PRICE_CENTS = 1490;
+import {
+    estimateCartPrice,
+    isValidTicketPrice,
+} from "../utils/cartPricing";
+
+import "./SelectSeatsPage.css";
 
 function formatCurrencyCents(cents) {
   const euros = (Number(cents || 0) / 100).toFixed(2).replace(".", ",");
@@ -271,59 +275,87 @@ export default function SelectSeatsPage() {
     [selectedSeats],
   );
 
-  const unitPriceCents =
-    Number.isSafeInteger(activeScreening?.priceCents) &&
-    activeScreening.priceCents > 0
-      ? activeScreening.priceCents
-      : DEFAULT_UNIT_PRICE_CENTS;
+  const unitPriceCents = activeScreening?.priceCents;
+  const hasValidPrice = isValidTicketPrice(unitPriceCents);
 
-  const totalCents = sortedSelectedSeats.length * unitPriceCents;
-  const totalFormatted = formatCurrencyCents(totalCents);
+  const totalCents = hasValidPrice
+    ? sortedSelectedSeats.length * unitPriceCents
+    : null;
 
-  function handleProceedToCart(event) {
-    if (event) event.preventDefault();
+  const totalFormatted = hasValidPrice
+    ? formatCurrencyCents(totalCents)
+    : "Price unavailable";
 
-    if (!canSelectSeats) {
-        setSubmitError(
-            "Seat availability could not be verified. Please reload the seat map."
+    function handleProceedToCart(event) {
+        if (event) event.preventDefault();
+
+        if (!canSelectSeats) {
+            setSubmitError(
+                "Seat availability could not be verified. Please reload the seat map."
+            );
+            return;
+        }
+
+        if (!activeScreening || sortedSelectedSeats.length === 0) {
+            setSubmitError("Please select at least one available seat.");
+            return;
+        }
+
+        if (!hasValidPrice) {
+            setSubmitError("The screening price is unavailable.");
+            return;
+        }
+
+        setSubmitError("");
+
+        const storedCart = loadCartItems();
+
+        const previousItem = storedCart.items.find(
+            (item) =>
+                item.screeningId === String(activeScreening.id),
         );
-        return;
+
+        const previousTypes = new Map(
+            (previousItem?.seats ?? []).map((seat) => [
+                getSeatKey(seat.row, seat.number),
+                seat.ticketType,
+            ]),
+        );
+
+        const seats = sortedSelectedSeats.map((seat) => ({
+            row: seat.row,
+            number: seat.number,
+            ticketType:
+                previousTypes.get(getSeatKey(seat.row, seat.number)) ?? "adult",
+        }));
+
+        const cartItem = {
+            id: `screening-${activeScreening.id}`,
+            screeningId: activeScreening.id,
+            movieId: movie?.id ?? id,
+            movieTitle: movie?.title || "Cinema Ticket",
+            posterUrl: movie?.posterUrl || null,
+            theatre: `${activeCinema} · ${activeScreening.roomName || "Room 1"}`,
+            showtime: `${formatDateDisplay(activeScreening.startTime)} · ${formatTimeDisplay(activeScreening.startTime)}`,
+            seats,
+            unitPriceCents,
+            priceCents: estimateCartPrice(seats, unitPriceCents),
+        };
+
+        const { items, persisted } = addCartItem(
+            storedCart.items,
+            cartItem,
+        );
+
+        navigate("/cart", {
+            state: {
+                cartItems: items,
+                cartInvalidItemsCount: storedCart.invalidItemsCount,
+                cartStorageUnavailable:
+                    storedCart.storageUnavailable || !persisted,
+            },
+        });
     }
-
-    if (!activeScreening) {
-      setSubmitError("Please select an available screening first.");
-      return;
-    }
-
-    if (sortedSelectedSeats.length === 0) {
-      setSubmitError("Please select at least one available seat.");
-      return;
-    }
-
-    setSubmitError("");
-
-    const cartItem = {
-      id: `screening-${activeScreening.id}`,
-      screeningId: activeScreening.id,
-      movieId: movie?.id ?? id,
-      movieTitle: movie?.title || "Cinema Ticket",
-      posterUrl: movie?.posterUrl || null,
-      theatre: `${activeCinema} · ${activeScreening.roomName || "Room 1"}`,
-      showtime: `${formatDateDisplay(activeScreening.startTime)} · ${formatTimeDisplay(activeScreening.startTime)}`,
-      seats: sortedSelectedSeats,
-      priceCents: totalCents,
-    };
-    const storedCart = loadCartItems();
-    const { items, persisted } = addCartItem(storedCart.items, cartItem);
-
-    navigate("/cart", {
-      state: {
-        cartItems: items,
-        cartInvalidItemsCount: storedCart.invalidItemsCount,
-        cartStorageUnavailable: storedCart.storageUnavailable || !persisted,
-      },
-    });
-  }
 
   const roomLabel =
     roomCapacity === null ? "Seat map"
@@ -936,7 +968,7 @@ export default function SelectSeatsPage() {
                 <button
                   type="button"
                   className="seats-primary-btn"
-                  disabled={!canSelectSeats || sortedSelectedSeats.length === 0}
+                  disabled={!canSelectSeats || !hasValidPrice || sortedSelectedSeats.length === 0}
                   onClick={handleProceedToCart}
                 >
                   <span>{`Proceed to cart · ${totalFormatted}`}</span>
@@ -944,8 +976,8 @@ export default function SelectSeatsPage() {
                 </button>
 
                 <p className="seats-footnote">
-                    Your selection is saved in this browser session.
-                    Seats are not reserved until checkout.
+                    Prices shown are based on adult tickets. You can select child
+                    tickets in your cart. Seats are not reserved until checkout.
                 </p>
               </aside>
             </div>

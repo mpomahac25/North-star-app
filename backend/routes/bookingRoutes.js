@@ -1,8 +1,13 @@
 import express from "express";
 import {
-    createPublicBooking, getScreeningSeatAnalysis, resolveBookingCustomer,
-    BookingPersistenceError, BookingRulesClientError,
-    cancelBooking, getCustomerBookings, changeBookingSeats
+    createPublicBooking,
+    getScreeningSeatAnalysis,
+    resolveBookingCustomer,
+    BookingPersistenceError,
+    BookingRulesClientError,
+    cancelBooking,
+    getCustomerBookings,
+    changeBookingSeats
 } from "../services/bookingService.js";
 
 const MAX_TICKET_COUNT = 5010;
