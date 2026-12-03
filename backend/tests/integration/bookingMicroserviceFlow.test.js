@@ -4,8 +4,15 @@ import request from "supertest";
 import bookingApp from "../../../services/booking/app.js";
 import { createBookingRouter } from "../../routes/bookingRoutes.js";
 import { createPublicBooking } from "../../services/bookingService.js";
-import { createHeldBooking } from "../../services/bookingPersistenceService.js";
-import { planBookingCreation, validateBookingRequest } from "../../services/bookingRulesClient.js";
+
+import {
+    createHeldBooking,
+    createHeldBookingBatch
+} from "../../services/bookingPersistenceService.js";
+
+import {
+    planBookingCreation
+} from "../../services/bookingRulesClient.js";
 
 // Real HTTP to the actual booking microservice. Database persistence is injected
 // here; the PostgreSQL transaction/SQL behavior is verified in test:db.
@@ -19,6 +26,7 @@ describe("Backend-to-booking HTTP integration", () => {
         });
         bookingUrl = `http://127.0.0.1:${bookingServer.address().port}`;
     });
+
     afterAll(async () => {
         if (bookingServer) await new Promise((resolve, reject) => bookingServer.close(error => error ? reject(error) : resolve()));
     });
@@ -37,25 +45,39 @@ describe("Backend-to-booking HTTP integration", () => {
             resolveCustomer: async () => null,
             createBooking: (input, { customer }) => createPublicBooking(input, {
                 customer,
-                findScreening: async () => screening,
-                validate: payload => validateBookingRequest(payload, { bookingUrl }),
-                create: booking => createHeldBooking(booking, {
+                create: batch => createHeldBookingBatch(batch, {
                     transaction: operation => operation({}),
-                    findScreening: async () => screening,
-                    expireHolds: async () => {},
-                    listOccupiedSeats: async () => occupied,
-                    listOccupied: async () => occupied,
+                    lockScreening: async () => screening,
                     plan: details => planBookingCreation(details, { bookingUrl }),
-                    createOrder: async order => {
-                        stored.push({ ...order, bookingId: ++nextBookingId, seats: [] });
-                        return nextBookingId;
-                    },
-                    createSeats: async ({ bookingId, tickets, status }) => {
-                        const order = stored.find(order => order.bookingId === bookingId);
-                        order.seats = tickets;
-                        order.seatStatus = status;
-                        occupied.push(...tickets.map(({ row, number }) => ({ row, number })));
-                    }
+                    createBooking: (booking, options) => createHeldBooking(booking, {
+                        ...options,
+                        expireHolds: async () => { },
+                        listOccupiedSeats: async () => occupied,
+                        createOrder: async order => {
+                            stored.push({
+                                ...order,
+                                bookingId: ++nextBookingId,
+                                seats: []
+                            });
+
+                            return nextBookingId;
+                        },
+                        createSeats: async ({ bookingId, tickets, status }) => {
+                            const order = stored.find(
+                                order => order.bookingId === bookingId
+                            );
+
+                            order.seats = tickets;
+                            order.seatStatus = status;
+
+                            occupied.push(
+                                ...tickets.map(({ row, number }) => ({
+                                    row,
+                                    number
+                                }))
+                            );
+                        }
+                    })
                 })
             })
         }));

@@ -402,3 +402,32 @@
     padding: 16px;
   }
 }
+
+.cart-ticket-types {
+    display: grid;
+    gap: 8px;
+    margin: 12px 0;
+}
+
+.cart-ticket-type {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    font-size: 0.8rem;
+}
+
+    .cart-ticket-type select {
+        background: var(--search-bg);
+        color: var(--text-main);
+        border: 1px solid var(--bg-card-border);
+        border-radius: 6px;
+        padding: 6px 8px;
+        font: inherit;
+    }
+
+        .cart-ticket-type select:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+        }

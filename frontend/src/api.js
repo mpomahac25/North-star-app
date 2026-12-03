@@ -484,6 +484,30 @@ export async function deleteAdminScreening(id) {
   });
 }
 
+export async function createBookingBatch(payload) {
+    return apiRequest("/api/bookings", {
+        method: "POST",
+        body: JSON.stringify(payload),
+    });
+}
+
+export async function cancelBooking(
+    bookingId,
+    bookingAccessToken,
+) {
+    return apiRequest(
+        `/api/bookings/${encodeURIComponent(bookingId)}/cancel`,
+        {
+            method: "POST",
+            headers: bookingAccessToken
+                ? {
+                    "X-Booking-Token": bookingAccessToken,
+                }
+                : {},
+        },
+    );
+}
+
 export async function createPaymentCheckoutSession(bookingId) {
   const numericBookingId = Number(bookingId);
 

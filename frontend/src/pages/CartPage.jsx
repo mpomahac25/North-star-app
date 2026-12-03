@@ -23,7 +23,6 @@ import { formatSeatSummary } from "../utils/seatMapLayout";
 
 import "./CartPage.css";
 
-const SERVICE_FEE_CENTS = 99;
 const euro = new Intl.NumberFormat("fi-FI", {
     style: "currency",
     currency: "EUR",
@@ -236,7 +235,6 @@ export default function CartPage() {
         (total, item) => total + item.priceCents,
         0,
     );
-    const serviceFeeCents = items.length ? SERVICE_FEE_CENTS : 0;
     const totalCents = subtotalCents + serviceFeeCents;
 
     function removeItem(itemId) {

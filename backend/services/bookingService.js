@@ -1,12 +1,14 @@
 import { createHash } from "node:crypto";
 import { pool } from "../db/pool.js";
 import { createSessionReadDao } from "../dao/auth/sessionReadDao.js";
-import { findScreeningForBooking } from "../dao/booking/bookingReadDao.js";
+
 import {
-    BookingPersistenceError, createHeldBooking,
+    BookingPersistenceError,
+    createHeldBookingBatch,
     getScreeningSeatAvailability
 } from "./bookingPersistenceService.js";
-import { validateBookingRequest, analyzeScreeningSeats } from "./bookingRulesClient.js";
+
+import { analyzeScreeningSeats } from "./bookingRulesClient.js";
 
 // Public gateway routes depend on one booking-service interface.
 // Persistence and transport remain separate implementation modules.
@@ -14,6 +16,7 @@ export {
     BookingPersistenceError, cancelBooking, getCustomerBookings,
     changeBookingSeats
 } from "./bookingPersistenceService.js";
+
 export { BookingRulesClientError } from "./bookingRulesClient.js";
 
 export async function resolveBookingCustomer(req, {
@@ -68,48 +71,37 @@ export async function resolveBookingCustomer(req, {
 }
 
 export async function createPublicBooking(input, {
-    findScreening = findScreeningForBooking,
-    validate = validateBookingRequest,
-    create = createHeldBooking,
-    customer = null
+    customer = null,
+    create = createHeldBookingBatch
 } = {}) {
-    const screeningId = input?.screeningId;
+    const isBatch = Object.hasOwn(input ?? {}, "items");
 
-    const email = customer?.email ?? input?.email;
-    const userId = customer?.id ?? null;
-
-    if (!Number.isSafeInteger(screeningId) || screeningId < 1 || screeningId > 2147483647) {
-        throw new BookingPersistenceError(400, "INVALID_SCREENING_ID", "A valid screening ID is required.");
-    }
-
-    const screening = await findScreening(screeningId);
-
-    if (!screening) {
-        throw new BookingPersistenceError(404, "SCREENING_NOT_FOUND", "The screening was not found.");
-    }
-
-    await validate({
-        screeningId,
-        email,
-        seats: input.seats,
-        capacity: screening.capacity
-    });
+    const items = isBatch
+        ? input.items
+        : [{
+            screeningId: input?.screeningId,
+            seats: input?.seats
+        }];
 
     const result = await create({
-        screeningId,
-        email,
-        userId,
-        seats: input.seats,
-        mode: input.mode ?? "checkout"
+        items,
+        email: customer?.email ?? input?.email,
+        userId: customer?.id ?? null,
+        mode: input?.mode ?? "checkout"
     });
 
-    return {
-        ...result,
-        selectionExpiresAt: result.holdExpiresAt
-    };
+    // Preserve compatibility with existing single-booking callers.
+    if (!isBatch) {
+        const booking = result.bookings[0];
+
+        return {
+            ...booking,
+            selectionExpiresAt: booking.holdExpiresAt
+        };
+    }
+
+    return result;
 }
-
-
 
 export async function getScreeningSeatAnalysis(
     screeningId,
