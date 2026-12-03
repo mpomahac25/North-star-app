@@ -442,7 +442,9 @@ export async function updateAdminRoomById(roomId, { name, capacity }, database =
         );
 
         const maxSold = maxSoldRes.rows[0].max_sold;
-        const maxGuestSeats = Math.max(0, capacity - 1);
+
+        // Adding +10 for 10 wheelchair accessibility seats
+        const maxGuestSeats = Math.max(0, capacity + 10 - 1);
         if (maxSold > maxGuestSeats) {
             await client.query("ROLLBACK");
             return { error: "ROOM_CAPACITY_EXCEEDED" };
@@ -639,7 +641,9 @@ export async function updateAdminScreeningById(screeningId, data, database = poo
         ]);
 
         const soldCount = await countActiveSoldSeats(client, screeningId);
-        const maxGuestSeats = Math.max(0, resolved.roomCapacity - 1);
+
+        // Adding +10 for 10 wheelchair accessibility seats
+        const maxGuestSeats = Math.max(0, resolved.roomCapacity + 10 - 1);
         if (soldCount > maxGuestSeats) {
             await client.query("ROLLBACK");
             return { error: "ROOM_CAPACITY_EXCEEDED" };

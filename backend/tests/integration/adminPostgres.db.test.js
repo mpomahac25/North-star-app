@@ -899,7 +899,7 @@ describe("Admin PostgreSQL integration tests", () => {
         await databasePool.query(
             `INSERT INTO reservations (order_id, screening_id, seat_row, seat_number, status_id, price)
              SELECT $1, $2, 2 + (g / 20), 1 + (g % 20), $3, 14.95
-             FROM generate_series(0, 104) AS g`,
+             FROM generate_series(0, 109) AS g`,
             [orderId, screeningId, reservedRes.rows[0].id],
         );
 

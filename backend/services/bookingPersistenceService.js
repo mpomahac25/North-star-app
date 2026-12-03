@@ -1,0 +1,382 @@
+import { createHash } from "node:crypto";
+import {
+    findBookingById, findBookingByIdForUpdate,
+    findScreeningForBookingForUpdate, listOccupiedSeatsForScreening,
+    lockBookingCustomer, countCustomerCommittedTickets,
+    listCustomerBookings, listBookingSeats
+} from "../dao/booking/bookingReadDao.js";
+import {
+    withBookingTransaction, expireHeldBookingsForScreening,
+    insertHeldBooking, insertBookingSeats, startBookingCheckout,
+    cancelUnpaidBooking, replaceBookingSeats, updateBookingPaymentResult
+} from "../dao/booking/bookingWriteDao.js";
+import {
+    planBookingCreation, planBookingCheckout,
+    validateBookingCancellation, planBookingSeatChange,
+    validateBookingPaymentResult
+} from "./bookingRulesClient.js";
+
+export class BookingPersistenceError extends Error {
+    constructor(status, code, message) {
+        super(message);
+        this.status = status;
+        this.code = code;
+    }
+}
+
+// Backend owns the DB transaction, locks and writes. The booking microservice
+// makes all booking creation, pricing, seat and reservation decisions.
+export async function createHeldBooking(booking, {
+    transaction = withBookingTransaction,
+    findScreening = findScreeningForBookingForUpdate,
+    expireHolds = expireHeldBookingsForScreening,
+    listOccupiedSeats = listOccupiedSeatsForScreening,
+    lockCustomer = lockBookingCustomer,
+    countCustomerTickets = countCustomerCommittedTickets,
+    plan = planBookingCreation,
+    createOrder = insertHeldBooking,
+    createSeats = insertBookingSeats,
+    now = Date.now
+} = {}) {
+    if (!Number.isSafeInteger(booking?.screeningId) || booking.screeningId < 1 || booking.screeningId > 2147483647) {
+        throw new BookingPersistenceError(400, "INVALID_SCREENING_ID", "A valid screening ID is required.");
+    }
+    const currentTime = new Date(now());
+
+    return transaction(async client => {
+        const screening = await findScreening(booking.screeningId, client);
+        if (!screening) {
+            throw new BookingPersistenceError(404, "SCREENING_NOT_FOUND", "The screening was not found.");
+        }
+        await expireHolds(booking.screeningId, currentTime, client);
+        const occupiedSeats = await listOccupiedSeats(booking.screeningId, client);
+
+        let customerExists = true;
+        let previousPaidTicketCount = 0;
+        if (booking.userId != null) {
+            customerExists = await lockCustomer(booking.userId, client);
+            if (customerExists) {
+                previousPaidTicketCount = await countCustomerTickets(booking.userId, currentTime, client);
+            }
+        }
+
+        const decision = await plan({
+            booking,
+            screening,
+            occupiedSeats,
+            previousPaidTicketCount,
+            customerExists,
+            now: currentTime.toISOString()
+        });
+        const guestAccessTokenHash = decision.guestAccessToken
+            ? createHash("sha256").update(decision.guestAccessToken).digest("hex")
+            : null;
+        const bookingId = await createOrder({
+            screeningId: booking.screeningId,
+            email: decision.email,
+            userId: booking.userId ?? null,
+            amountCents: decision.amountCents,
+            currency: decision.currency,
+            holdExpiresAt: decision.holdExpiresAt ? new Date(decision.holdExpiresAt) : null,
+            status: decision.status,
+            bookingMode: decision.mode,
+            guestAccessTokenHash
+        }, client);
+        await createSeats({
+            bookingId,
+            screeningId: booking.screeningId,
+            tickets: decision.tickets,
+            status: decision.status
+        }, client);
+        return {
+            bookingId,
+            ...(decision.guestAccessToken && { bookingAccessToken: decision.guestAccessToken }),
+            screeningId: booking.screeningId,
+            email: decision.email,
+            seats: booking.seats,
+            tickets: decision.tickets,
+            amountCents: decision.amountCents,
+            currency: decision.currency,
+            status: decision.status,
+            holdExpiresAt: decision.holdExpiresAt,
+            ...(decision.mode === "pay_later" && { reservationExpiresAt: decision.reservationExpiresAt })
+        };
+    });
+}
+
+export async function preparePersistedBookingCheckout(bookingId, {
+    transaction = withBookingTransaction,
+    findBooking = findBookingById,
+    lockBooking = findBookingByIdForUpdate,
+    lockScreening = findScreeningForBookingForUpdate,
+    expireHolds = expireHeldBookingsForScreening,
+    startCheckout = startBookingCheckout,
+    plan = planBookingCheckout,
+    now = Date.now
+} = {}) {
+    if (!Number.isSafeInteger(bookingId) || bookingId < 1 || bookingId > 2147483647) {
+        throw new BookingPersistenceError(400, "INVALID_BOOKING_ID", "A valid booking ID is required.");
+    }
+    const currentTime = new Date(now());
+    const existing = await findBooking(bookingId);
+    if (!existing) {
+        throw new BookingPersistenceError(404, "BOOKING_NOT_FOUND", "The booking was not found.");
+    }
+
+    return transaction(async client => {
+        const screening = await lockScreening(existing.screeningId, client);
+        if (!screening) {
+            throw new BookingPersistenceError(404, "SCREENING_NOT_FOUND", "The screening was not found.");
+        }
+        await expireHolds(existing.screeningId, currentTime, client);
+        const booking = await lockBooking(bookingId, client);
+        if (!booking) {
+            throw new BookingPersistenceError(404, "BOOKING_NOT_FOUND", "The booking was not found.");
+        }
+        const decision = await plan({
+            booking,
+            screeningStartTime: screening.startTime,
+            now: currentTime.toISOString()
+        });
+        if (decision.action === "start") {
+            const updated = await startCheckout({
+                bookingId,
+                checkoutAttemptId: decision.checkoutAttemptId,
+                paymentExpiresAt: new Date(decision.paymentExpiresAt)
+            }, client);
+            if (!updated) {
+                throw new BookingPersistenceError(409, "BOOKING_STATE_CHANGED", "The booking state changed during Checkout preparation.");
+            }
+        }
+        return {
+            bookingId,
+            checkoutAttemptId: decision.checkoutAttemptId,
+            email: booking.email,
+            amountCents: booking.amountCents,
+            currency: booking.currency,
+            paymentExpiresAt: decision.paymentExpiresAt
+        };
+    });
+}
+
+
+// The booking microservice authorizes cancellation and decides whether it is
+// allowed. The backend performs only locking and the atomic database update.
+export async function cancelBooking(bookingId, {
+    customer = null,
+    guestToken = null
+} = {}, {
+    findBooking = findBookingById,
+    lockBooking = findBookingByIdForUpdate,
+    lockScreening = findScreeningForBookingForUpdate,
+    lockCustomer = lockBookingCustomer,
+    transaction = withBookingTransaction,
+    validate = validateBookingCancellation,
+    cancel = cancelUnpaidBooking
+} = {}) {
+    if (!Number.isSafeInteger(bookingId) || bookingId < 1 || bookingId > 2147483647) {
+        throw new BookingPersistenceError(400, "INVALID_BOOKING_ID", "A valid booking ID is required.");
+    }
+    const existing = await findBooking(bookingId);
+    if (!existing) {
+        throw new BookingPersistenceError(404, "BOOKING_NOT_FOUND", "The booking was not found.");
+    }
+    return transaction(async client => {
+        const screening = await lockScreening(existing.screeningId, client);
+        if (!screening) {
+            throw new BookingPersistenceError(404, "SCREENING_NOT_FOUND", "The screening was not found.");
+        }
+        if (existing.userId != null) {
+            await lockCustomer(existing.userId, client);
+        }
+        const booking = await lockBooking(bookingId, client);
+        if (!booking) {
+            throw new BookingPersistenceError(404, "BOOKING_NOT_FOUND", "The booking was not found.");
+        }
+        await validate({ booking, customer, guestToken });
+        const cancelled = await cancel(bookingId, client);
+        if (!cancelled) {
+            throw new BookingPersistenceError(409, "BOOKING_STATE_CHANGED", "The booking state changed during cancellation.");
+        }
+        return { bookingId, status: "cancelled" };
+    });
+}
+
+// This is an authenticated database read. No booking rule is evaluated here.
+export async function getCustomerBookings(customer, { list = listCustomerBookings } = {}) {
+    if (!customer?.id) {
+        throw new BookingPersistenceError(401, "AUTHENTICATION_REQUIRED", "An authenticated account is required.");
+    }
+    return list(customer.id);
+}
+
+export async function changeBookingSeats(bookingId, selectedSeats, { customer = null } = {}, {
+    findBooking = findBookingById,
+    lockBooking = findBookingByIdForUpdate,
+    lockScreening = findScreeningForBookingForUpdate,
+    expireHolds = expireHeldBookingsForScreening,
+    listSeats = listBookingSeats,
+    listOccupied = listOccupiedSeatsForScreening,
+    plan = planBookingSeatChange,
+    replaceSeats = replaceBookingSeats,
+    transaction = withBookingTransaction,
+    now = Date.now
+} = {}) {
+    if (!Number.isSafeInteger(bookingId) || bookingId < 1 || bookingId > 2147483647) {
+        throw new BookingPersistenceError(400, "INVALID_BOOKING_ID", "A valid booking ID is required.");
+    }
+    if (!Number.isSafeInteger(customer?.id) || customer.id < 1) {
+        throw new BookingPersistenceError(401, "AUTHENTICATION_REQUIRED", "An authenticated account is required.");
+    }
+    const existing = await findBooking(bookingId);
+    if (!existing) {
+        throw new BookingPersistenceError(404, "BOOKING_NOT_FOUND", "The booking was not found.");
+    }
+    // The gateway can reject an authenticated non-owner before acquiring DB locks.
+    // The booking microservice also checks ownership against the locked booking.
+    if (existing.userId !== customer.id) {
+        throw new BookingPersistenceError(403, "BOOKING_ACCESS_DENIED", "The customer cannot modify this booking.");
+    }
+
+    return transaction(async client => {
+        const currentTime = new Date(now());
+        const screening = await lockScreening(existing.screeningId, client);
+        if (!screening) {
+            throw new BookingPersistenceError(404, "SCREENING_NOT_FOUND", "The screening was not found.");
+        }
+        await expireHolds(existing.screeningId, currentTime, client);
+        const booking = await lockBooking(bookingId, client);
+        if (!booking) {
+            throw new BookingPersistenceError(404, "BOOKING_NOT_FOUND", "The booking was not found.");
+        }
+        const activeSeats = (await listSeats(bookingId, client)).filter(seat => seat.releasedAt === null);
+        const occupiedSeats = await listOccupied(booking.screeningId, client);
+        const decision = await plan({
+            booking,
+            customer,
+            selectedSeats,
+            activeSeats,
+            occupiedSeats,
+            capacity: screening.capacity,
+            screeningStartTime: screening.startTime,
+            now: currentTime.toISOString()
+        });
+        if (decision.changed) {
+            await replaceSeats({
+                bookingId,
+                screeningId: booking.screeningId,
+                tickets: decision.tickets,
+                status: booking.status
+            }, client);
+        }
+        const updatedSeats = (await listSeats(bookingId, client))
+            .filter(seat => seat.releasedAt === null)
+            .map(seat => ({
+                reservationId: seat.id,
+                row: seat.row,
+                number: seat.number,
+                ticketType: seat.ticketType,
+                discountType: seat.discountType,
+                priceCents: seat.priceCents
+            }));
+        return {
+            bookingId,
+            status: booking.status,
+            amountCents: booking.amountCents,
+            currency: booking.currency,
+            seats: updatedSeats
+        };
+    });
+}
+
+
+export async function synchronizeBookingPayment({ bookingId, checkoutAttemptId, status }, {
+    findBooking = findBookingById,
+    lockBooking = findBookingByIdForUpdate,
+    transaction = withBookingTransaction,
+    update = updateBookingPaymentResult,
+    validate = validateBookingPaymentResult,
+    request = fetch,
+    bookingUrl = process.env.BOOKING_URL || "http://localhost:3002"
+} = {}) {
+    if (!Number.isSafeInteger(bookingId) || bookingId < 1 || bookingId > 2147483647 ||
+        typeof checkoutAttemptId !== "string" || !["paid", "failed", "expired"].includes(status)) {
+        throw new Error("Invalid booking synchronization details.");
+    }
+
+    const existing = await findBooking(bookingId);
+
+    if (!existing) {
+        throw new Error("The booking was not found.");
+    }
+
+    if (existing.checkoutAttemptId !== checkoutAttemptId) {
+        throw new Error("The checkout attempt does not match the booking.");
+    }
+
+    await validate({ currentStatus: existing.status, status }, { request, bookingUrl });
+
+    return transaction(async client => {
+        const booking = await lockBooking(bookingId, client);
+
+        if (!booking) {
+            throw new Error("The booking was not found.");
+        }
+
+        if (booking.checkoutAttemptId !== checkoutAttemptId) {
+            throw new Error("The checkout attempt does not match the booking.");
+        }
+
+        if (booking.status === status) {
+            return { bookingId, status };
+        }
+
+        if (booking.status !== "pending_payment") {
+            throw new Error("The booking cannot transition to the requested status.");
+        }
+
+        const updated = await update({
+            bookingId,
+            checkoutAttemptId,
+            expectedStatus: "pending_payment",
+            status
+        }, client);
+
+        if (!updated) {
+            throw new Error("The booking state changed during payment synchronization.");
+        }
+
+        return { bookingId, status };
+    });
+}
+
+
+export async function getScreeningSeatAvailability(screeningId, {
+    transaction = withBookingTransaction,
+    findScreening = findScreeningForBookingForUpdate,
+    expireHolds = expireHeldBookingsForScreening,
+    listOccupied = listOccupiedSeatsForScreening,
+    now = Date.now
+} = {}) {
+    if (!Number.isSafeInteger(screeningId) || screeningId < 1 || screeningId > 2147483647) {
+        throw new BookingPersistenceError(400, "INVALID_SCREENING_ID", "A valid screening ID is required.");
+    }
+
+    return transaction(async client => {
+        const screening = await findScreening(screeningId, client);
+
+        if (!screening) {
+            throw new BookingPersistenceError(404, "SCREENING_NOT_FOUND", "The screening was not found.");
+        }
+
+        await expireHolds(screeningId, new Date(now()), client);
+
+        const occupiedSeats = await listOccupied(screeningId, client);
+
+        return {
+            screeningId,
+            capacity: screening.capacity,
+            occupiedSeats
+        };
+    });
+}

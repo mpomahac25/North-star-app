@@ -143,6 +143,12 @@ jobs:
         working-directory: backend
         run: pnpm install --frozen-lockfile
 
+      - name: Install service dependencies for backend cross-service tests
+        if: matrix.id == 'backend'
+        run: |
+          pnpm --dir services/booking install --frozen-lockfile
+          pnpm --dir services/payment install --frozen-lockfile
+
       - name: Run Jest tests
         working-directory: ${{ matrix.directory }}
         run: pnpm test
@@ -357,6 +363,10 @@ jobs:
 
       - name: Install backend dependencies for PostgreSQL integration tests
         working-directory: backend
+        run: pnpm install --frozen-lockfile
+
+      - name: Install booking dependencies for backend PostgreSQL HTTP tests
+        working-directory: services/booking
         run: pnpm install --frozen-lockfile
 
       - name: Run backend PostgreSQL integration tests
