@@ -1,4 +1,9 @@
-import { getCartSelectionKey, isValidBookingId } from "./cartBookingStorage.js";
+import {
+    getCartSelectionKey,
+    isValidBookingId,
+    isValidPaymentGroupId,
+    isValidSessionId,
+} from "./cartBookingStorage.js";
 
 function validateTickets(booking) {
     if (
@@ -86,38 +91,90 @@ export function validateBookingResponse(result, items, mode, isGuest) {
     }
 }
 
-export function prepareExistingReservation(booking, user) {
+export function prepareExistingReservation(booking, user, availableBookings = [booking]) {
     validateTickets(booking);
 
     if (!user || !["held", "reserved", "pending_payment"].includes(booking.status)) {
         throw new Error("This reservation is no longer available for payment.");
     }
 
-    if (booking.tickets.some((ticket) => ticket.releasedAt != null)) {
-        throw new Error("This reservation contains seats that are no longer held.");
+    let bookings = [booking];
+    let payment = null;
+
+    if (booking.status === "pending_payment") {
+        const group = booking.paymentGroup;
+        const ids = group?.bookingIds;
+
+        if (
+            !Array.isArray(ids) ||
+            !ids.includes(booking.bookingId) ||
+            !ids.every(isValidBookingId) ||
+            !isValidPaymentGroupId(group.paymentGroupId) ||
+            new Set(ids).size !== ids.length ||
+            ids.length > 20 ||
+            !["creating", "pending_payment"].includes(group.status) ||
+            (group.status === "pending_payment" && !isValidSessionId(group.stripeSessionId)) ||
+            (group.status === "creating" && group.stripeSessionId != null) ||
+            !(Date.parse(group.paymentExpiresAt) > Date.now())
+        ) {
+            throw new Error("This payment must be recovered using its original checkout or payment reference.");
+        }
+
+        bookings = ids.map((id) => availableBookings.find((item) => item.bookingId === id));
+
+        if (bookings.some((item) =>
+            !item ||
+            item.status !== "pending_payment" ||
+            item.paymentGroup?.paymentGroupId !== group.paymentGroupId ||
+            item.paymentGroup.status !== group.status ||
+            item.paymentGroup.stripeSessionId !== group.stripeSessionId ||
+            item.paymentGroup.paymentExpiresAt !== group.paymentExpiresAt
+        )) {
+            throw new Error("Not all bookings in this payment are available. No new payment was started.");
+        }
+
+        // The server already knows the session. Preserve its identity before
+        // any further checkout request, so a concurrent confirmation can be
+        // recovered through the normal payment-status flow.
+        if (group.status === "pending_payment") {
+            payment = {
+                paymentGroupId: group.paymentGroupId,
+                stripeSessionId: group.stripeSessionId,
+                paymentExpiresAt: group.paymentExpiresAt,
+            };
+        }
     }
 
-    const item = {
-        id: `booking-${booking.bookingId}`,
-        screeningId: String(booking.screeningId),
-        movieTitle: booking.movieTitle,
-        theatre: [booking.theatreName, booking.roomName].filter(Boolean).join(" \u00b7 "),
-        showtime: new Date(booking.screeningStartTime).toLocaleString("fi-FI"),
-        seats: booking.tickets,
-        priceCents: booking.amountCents,
-    };
+    for (const item of bookings) {
+        validateTickets(item);
+
+        if (item.tickets.some((ticket) => ticket.releasedAt != null)) {
+            throw new Error("This reservation contains seats that are no longer held.");
+        }
+    }
+
+    const items = bookings.map((item) => ({
+        id: `booking-${item.bookingId}`,
+        screeningId: String(item.screeningId),
+        movieTitle: item.movieTitle,
+        theatre: [item.theatreName, item.roomName].filter(Boolean).join(" \u00b7 "),
+        showtime: new Date(item.screeningStartTime).toLocaleString("fi-FI"),
+        seats: item.tickets,
+        priceCents: item.amountCents,
+    }));
 
     return {
         origin: "reservation",
         mode: "checkout",
         customerKey: `user:${user.id ?? user.email}`,
         email: user.email,
-        selectionKey: getCartSelectionKey([item]),
-        items: [item],
-        bookings: [booking],
-        amountCents: booking.amountCents,
+        selectionKey: getCartSelectionKey(items),
+        items,
+        bookings,
+        amountCents: bookings.reduce((total, item) => total + item.amountCents, 0),
         currency: booking.currency,
         holdExpiresAt: booking.holdExpiresAt,
         paymentStarted: booking.status === "pending_payment",
+        ...(payment && { payment }),
     };
 }

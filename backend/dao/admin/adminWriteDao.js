@@ -1,7 +1,15 @@
 import { pool } from "../../db/pool.js";
-
-const BASE_TICKET_PRICE = 13.0;
-const PREMIERE_TICKET_PRICE = 14.95;
+import {
+    ACTIVE_CUSTOMER_SEAT,
+    BASE_TICKET_PRICE,
+    PREMIERE_TICKET_PRICE,
+    SCREENING_SELECT,
+    hasCustomerBookingHistory,
+    listActiveCustomerSeats,
+    mapRoomRow,
+    mapScreeningRow,
+    mapTheatreRow,
+} from "./adminScreeningData.js";
 
 function isScreeningOverlapError(error) {
     return (
@@ -12,45 +20,6 @@ function isScreeningOverlapError(error) {
 
 function isUniqueViolationError(error) {
     return error?.code === "23505";
-}
-
-function mapScreeningRow(row) {
-    const ticketPrice = Number(row.ticket_price);
-
-    return {
-        id: row.id,
-        movieId: row.movie_id,
-        movieTitle: row.movie_title,
-        roomId: row.room_id,
-        theatreName: row.theatre_name,
-        city: row.city,
-        roomName: row.room_name,
-        capacity: row.capacity,
-        date: row.date,
-        startTime: row.start_time,
-        ticketPrice,
-        isFirstScreening: ticketPrice > BASE_TICKET_PRICE,
-    };
-}
-
-function mapTheatreRow(row, rooms = []) {
-    return {
-        id: row.id,
-        name: row.name,
-        city: row.city,
-        address: row.address,
-        timezone: row.timezone,
-        rooms,
-    };
-}
-
-function mapRoomRow(row) {
-    return {
-        id: row.id,
-        theatreId: row.theatre_id,
-        name: row.name,
-        capacity: row.capacity,
-    };
 }
 
 async function resolveRoomAndWindow(
@@ -64,7 +33,8 @@ async function resolveRoomAndWindow(
             t.timezone
          FROM rooms r
          JOIN theatres t ON t.id = r.theatre_id
-         WHERE r.id = $1`,
+         WHERE r.id = $1
+         FOR SHARE OF r`,
         [roomId],
     );
 
@@ -104,22 +74,7 @@ async function resolveRoomAndWindow(
 
 async function findScreeningById(client, screeningId) {
     const result = await client.query(
-        `SELECT
-            s.id,
-            s.movie_id,
-            m.title AS movie_title,
-            r.id AS room_id,
-            t.name AS theatre_name,
-            t.city,
-            r.name AS room_name,
-            r.capacity,
-            TO_CHAR(s.start_time AT TIME ZONE t.timezone, 'YYYY-MM-DD') AS date,
-            TO_CHAR(s.start_time AT TIME ZONE t.timezone, 'HH24:MI') AS start_time,
-            s.ticket_price
-         FROM screenings s
-         JOIN movies m ON m.id = s.movie_id
-         JOIN rooms r ON r.id = s.room_id
-         JOIN theatres t ON t.id = r.theatre_id
+        `${SCREENING_SELECT}
          WHERE s.id = $1`,
         [screeningId],
     );
@@ -127,27 +82,12 @@ async function findScreeningById(client, screeningId) {
     return result.rows[0] ? mapScreeningRow(result.rows[0]) : null;
 }
 
-async function countActiveSoldSeats(client, screeningId) {
-    const soldRes = await client.query(
-        `SELECT COUNT(*)::INTEGER AS sold_count
-         FROM reservations res
-         JOIN reservation_statuses rs ON rs.id = res.status_id
-         WHERE res.screening_id = $1
-           AND NOT (res.seat_row = 1 AND res.seat_number = 1)
-           AND rs.name <> 'cancelled'`,
-        [screeningId],
-    );
-
-    return soldRes.rows[0].sold_count;
-}
-
 async function updatePremierePricing(client, movieId) {
     const screeningsRes = await client.query(
         `SELECT id, ticket_price
          FROM screenings
          WHERE movie_id = $1
-         ORDER BY start_time ASC, id ASC
-         FOR UPDATE`,
+         ORDER BY start_time ASC, id ASC`,
         [movieId],
     );
 
@@ -165,19 +105,16 @@ async function updatePremierePricing(client, movieId) {
                 screening.currentPrice !== screening.expectedPrice,
         );
 
-    // Verify that repricing would not affect existing customer reservations.
+    // Screening locks are already held. Validate every affected screening
+    // before applying any price changes.
     for (const screening of changes) {
-        const soldCount = await countActiveSoldSeats(
-            client,
-            screening.id,
-        );
+        const committedSeats = await listActiveCustomerSeats(screening.id, client);
 
-        if (soldCount > 0) {
+        if (committedSeats.length > 0) {
             return "PREMIERE_PRICE_LOCKED";
         }
     }
 
-    // Apply the changes only after validating every affected screening.
     for (const screening of changes) {
         await client.query(
             `UPDATE screenings
@@ -203,6 +140,17 @@ async function lockMovieScheduling(client, movieIds) {
         `SELECT id
          FROM movies
          WHERE id = ANY($1::int[])
+         ORDER BY id
+         FOR UPDATE`,
+        [uniqueIds],
+    );
+
+    // Match the booking workflow's screening lock order so that reservations
+    // cannot be created between validation and a scheduling change.
+    await client.query(
+        `SELECT id
+         FROM screenings
+         WHERE movie_id = ANY($1::int[])
          ORDER BY id
          FOR UPDATE`,
         [uniqueIds],
@@ -402,7 +350,10 @@ export async function updateAdminRoomById(roomId, { name, capacity }, database =
         await client.query("BEGIN");
 
         const existingRes = await client.query(
-            `SELECT id, theatre_id FROM rooms WHERE id = $1`,
+            `SELECT id, theatre_id, capacity
+             FROM rooms
+             WHERE id = $1
+             FOR UPDATE`,
             [roomId],
         );
         if (existingRes.rows.length === 0) {
@@ -410,7 +361,7 @@ export async function updateAdminRoomById(roomId, { name, capacity }, database =
             return { error: "ROOM_NOT_FOUND" };
         }
 
-        const theatreId = existingRes.rows[0].theatre_id;
+        const { theatre_id: theatreId, capacity: previousCapacity } = existingRes.rows[0];
 
         const dupRes = await client.query(
             `SELECT id
@@ -424,30 +375,34 @@ export async function updateAdminRoomById(roomId, { name, capacity }, database =
             return { error: "ROOM_ALREADY_EXISTS" };
         }
 
-        const maxSoldRes = await client.query(
-            `SELECT COALESCE(MAX(sold_per_screening), 0)::INTEGER AS max_sold
-             FROM (
-                 SELECT COUNT(res.id) AS sold_per_screening
-                 FROM screenings s
-                 LEFT JOIN reservations res
-                    ON res.screening_id = s.id
-                   AND NOT (res.seat_row = 1 AND res.seat_number = 1)
-                 LEFT JOIN reservation_statuses rs
-                    ON rs.id = res.status_id
-                 WHERE s.room_id = $1
-                   AND (res.id IS NULL OR rs.name <> 'cancelled')
-                 GROUP BY s.id
-             ) counts`,
-            [roomId],
-        );
+        if (capacity < previousCapacity) {
+            await client.query(
+                `SELECT id
+                 FROM screenings
+                 WHERE room_id = $1
+                 ORDER BY id
+                 FOR UPDATE`,
+                [roomId],
+            );
 
-        const maxSold = maxSoldRes.rows[0].max_sold;
+            const committed = await client.query(
+                `SELECT EXISTS (
+                    SELECT 1
+                    FROM screenings s
+                    JOIN reservations res ON res.screening_id = s.id
+                    WHERE s.room_id = $1
+                      AND res.seat_row > 0
+                      AND ${ACTIVE_CUSTOMER_SEAT}
+                 ) AS has_commitments`,
+                [roomId],
+            );
 
-        // Adding +10 for 10 wheelchair accessibility seats
-        const maxGuestSeats = Math.max(0, capacity + 10 - 1);
-        if (maxSold > maxGuestSeats) {
-            await client.query("ROLLBACK");
-            return { error: "ROOM_CAPACITY_EXCEEDED" };
+            // Ticket counts alone cannot prove that the assigned seats will
+            // still exist in a smaller room. Do not shrink occupied layouts.
+            if (committed.rows[0].has_commitments) {
+                await client.query("ROLLBACK");
+                return { error: "ROOM_CAPACITY_EXCEEDED" };
+            }
         }
 
         const updateRes = await client.query(
@@ -623,8 +578,8 @@ export async function updateAdminScreeningById(screeningId, data, database = poo
     try {
         await client.query("BEGIN");
 
-        const existing = await findScreeningById(client, screeningId);
-        if (!existing) {
+        const original = await findScreeningById(client, screeningId);
+        if (!original) {
             await client.query("ROLLBACK");
             return { error: "SCREENING_NOT_FOUND" };
         }
@@ -635,18 +590,29 @@ export async function updateAdminScreeningById(screeningId, data, database = poo
             return { error: resolved.error };
         }
 
-        await lockMovieScheduling(client, [
-            existing.movieId,
-            data.movieId,
-        ]);
+        await lockMovieScheduling(client, [original.movieId, data.movieId]);
 
-        const soldCount = await countActiveSoldSeats(client, screeningId);
-
-        // Adding +10 for 10 wheelchair accessibility seats
-        const maxGuestSeats = Math.max(0, resolved.roomCapacity + 10 - 1);
-        if (soldCount > maxGuestSeats) {
+        const existing = await findScreeningById(client, screeningId);
+        if (!existing || existing.movieId !== original.movieId) {
             await client.query("ROLLBACK");
-            return { error: "ROOM_CAPACITY_EXCEEDED" };
+            return { error: "SCREENING_STATE_CHANGED" };
+        }
+
+        if (
+            existing.movieId !== data.movieId &&
+            await hasCustomerBookingHistory(screeningId, client)
+        ) {
+            await client.query("ROLLBACK");
+            return { error: "SCREENING_HAS_SALES" };
+        }
+
+        if (resolved.roomCapacity < existing.capacity) {
+            const committedSeats = await listActiveCustomerSeats(screeningId, client);
+
+            if (committedSeats.some((seat) => seat.row > 0)) {
+                await client.query("ROLLBACK");
+                return { error: "ROOM_CAPACITY_EXCEEDED" };
+            }
         }
 
         await client.query(
@@ -703,16 +669,21 @@ export async function deleteAdminScreeningById(screeningId, database = pool) {
     try {
         await client.query("BEGIN");
 
-        const existing = await findScreeningById(client, screeningId);
-        if (!existing) {
+        const original = await findScreeningById(client, screeningId);
+        if (!original) {
             await client.query("ROLLBACK");
             return { error: "SCREENING_NOT_FOUND" };
         }
 
-        await lockMovieScheduling(client, [existing.movieId]);
+        await lockMovieScheduling(client, [original.movieId]);
 
-        const soldCount = await countActiveSoldSeats(client, screeningId);
-        if (soldCount > 0) {
+        const existing = await findScreeningById(client, screeningId);
+        if (!existing || existing.movieId !== original.movieId) {
+            await client.query("ROLLBACK");
+            return { error: "SCREENING_STATE_CHANGED" };
+        }
+
+        if (await hasCustomerBookingHistory(screeningId, client)) {
             await client.query("ROLLBACK");
             return { error: "SCREENING_HAS_SALES" };
         }

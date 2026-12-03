@@ -35,10 +35,10 @@ async function insertGroup({
     bookingIds,
     status = "creating",
     stripeSessionId = null,
-    createdAt = "2026-11-20T12:00:00Z"
+    createdAt = new Date(Date.now() - 20 * 60 * 1000).toISOString(),
+    expiresAt = new Date(Date.now() - 10 * 60 * 1000).toISOString(),
 }) {
-    const id = randomUUID(),
-        expiresAt = "2026-11-20T12:10:00Z";
+    const id = randomUUID();
 
     await databasePool.query(`INSERT INTO payment_checkout_groups
         (id, stripe_session_id, amount_cents, currency, status, expires_at, created_at, stripe_request)
@@ -172,8 +172,15 @@ describe("Payment group read DAO with PostgreSQL", () => {
             status: "pending_payment",
             stripeSessionId: "cs_test_payment_1008"
         });
+        const future = await insertGroup({
+            bookingIds: [1010, 1011],
+            status: "pending_payment",
+            stripeSessionId: "cs_test_payment_1010",
+            expiresAt: new Date(Date.now() + 10 * 60 * 1000).toISOString(),
+        });
         const due = await listDuePaymentAttempts(100, databasePool);
 
+        expect(due.some(group => group.id === future.id)).toBe(false);
         expect(due.filter(group => group.id === payment.id)).toHaveLength(1);
         expect(due.find(group => group.id === payment.id).bookings).toHaveLength(2);
     });

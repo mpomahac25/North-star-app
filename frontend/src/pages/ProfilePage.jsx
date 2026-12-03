@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { Clock3, LogOut, MailCheck, Ticket, UserRound } from "lucide-react";
+import { LogOut, MailCheck, Ticket, UserRound } from "lucide-react";
 import {
   requestCurrentUserEmailChange,
   updateCurrentUserProfile,
 } from "../api";
+import ProfileBookings from "../components/profile/ProfileBookings";
 import "./ProfilePage.css";
 
 function getAvatarInitials(name, username, email) {
@@ -154,7 +155,7 @@ export default function ProfilePage({
             <dl className="profile-identity-details">
               <div>
                 <dt>Username</dt>
-                <dd>{username || "—"}</dd>
+                <dd>{username || "\u2014"}</dd>
               </div>
               <div>
                 <dt>Email address</dt>
@@ -207,7 +208,7 @@ export default function ProfilePage({
                 <div className="profile-form-footer">
                   <span>Changes apply after you save.</span>
                   <button disabled={profileSaving} type="submit">
-                    {profileSaving ? "Saving…" : "Save changes"}
+                    {profileSaving ? "Saving\u2026" : "Save changes"}
                   </button>
                 </div>
               </form>
@@ -283,7 +284,7 @@ export default function ProfilePage({
                 </span>
                 <button disabled={emailSubmitting} type="submit">
                   {emailSubmitting
-                    ? "Sending…"
+                    ? "Sending\u2026"
                     : pendingEmail === newEmail.trim()
                       ? "Resend confirmation"
                       : "Send confirmation"}
@@ -292,30 +293,7 @@ export default function ProfilePage({
             </form>
           </section>
 
-          <section
-            className="profile-panel profile-tickets"
-            id="profile-tickets"
-            aria-labelledby="profile-tickets-heading"
-          >
-            <div className="profile-panel-heading profile-tickets-heading">
-              <div>
-                <h2 id="profile-tickets-heading">My tickets</h2>
-                <p>Upcoming reservations and past bookings.</p>
-              </div>
-              <Clock3 aria-hidden="true" size={18} />
-            </div>
-            <div className="profile-ticket-group">
-              <h3>Active reservations</h3>
-              <p>
-                Ticket history will appear here when the booking service is
-                connected. I'm waiting Marko
-              </p>
-            </div>
-            <div className="profile-ticket-group">
-              <h3>Past bookings</h3>
-              <p>Past booking records are not available yet.</p>
-            </div>
-          </section>
+          <ProfileBookings key={user.id ?? user.email} user={user} />
         </div>
       </div>
 
@@ -357,7 +335,7 @@ export default function ProfilePage({
                 onClick={handleLogout}
                 type="button"
               >
-                {logoutPending ? "Signing out…" : "Sign out"}
+                {logoutPending ? "Signing out\u2026" : "Sign out"}
               </button>
             </div>
           </section>

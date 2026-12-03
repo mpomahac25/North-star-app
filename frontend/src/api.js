@@ -509,6 +509,13 @@ export async function fetchCustomerBookings(signal) {
     return apiRequest("/api/bookings/mine", { signal });
 }
 
+export async function changeBookingSeats(bookingId, seats) {
+    return apiRequest(`/api/bookings/${encodeURIComponent(bookingId)}/seats`, {
+        method: "PUT",
+        body: JSON.stringify({ seats }),
+    });
+}
+
 export async function createPaymentCheckoutSession(bookings) {
     return apiRequest("/api/payments/checkout-sessions", {
         method: "POST",

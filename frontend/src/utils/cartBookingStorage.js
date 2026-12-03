@@ -15,6 +15,10 @@ export function isValidBookingId(id) {
     return Number.isSafeInteger(id) && id > 0 && id <= 2147483647;
 }
 
+export function isValidPaymentGroupId(id) {
+    return typeof id === "string" && UUID_PATTERN.test(id);
+}
+
 export function isValidSessionId(id) {
     return typeof id === "string" && id.length <= 255 && /^cs_test_[A-Za-z0-9_]+$/.test(id);
 }
@@ -134,7 +138,7 @@ function bookingAmountsMatch(first, second) {
 export function validatePaymentResponse(payment, { prepared, sessionId, checkout = false } = {}) {
     if (
         !payment ||
-        !UUID_PATTERN.test(payment.paymentGroupId ?? "") ||
+        !isValidPaymentGroupId(payment.paymentGroupId) ||
         !isValidSessionId(payment.stripeSessionId) ||
         (sessionId && payment.stripeSessionId !== sessionId) ||
         !PAYMENT_STATUSES.has(payment.status) ||

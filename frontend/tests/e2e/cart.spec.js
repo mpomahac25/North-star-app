@@ -115,7 +115,7 @@ test.describe("Shopping cart", () => {
         await mockCartScreenings(page);
         await page.goto("/cart");
 
-        await expect(page.getByRole("status")).toContainText(
+        await expect(page.locator(".cart-storage-warning")).toContainText(
             "invalid or duplicate seat data was removed",
         );
         await expect(page.getByText("1 booking · 1 ticket")).toBeVisible();
@@ -161,7 +161,7 @@ test.describe("Shopping cart", () => {
         await mockCartScreenings(page, { 1: [], 2: [20] });
         await page.goto("/cart");
 
-        await expect(page.getByRole("status")).toContainText(
+        await expect(page.locator(".cart-storage-warning")).toContainText(
             "1 screening no longer available and removed from your cart",
         );
         await expect(page.getByText("1 booking · 1 ticket")).toBeVisible();

@@ -69,6 +69,9 @@ function CheckoutSummary({ items, bookings, totalCents, isFinal }) {
     const bookingsByScreening = new Map(
         bookings.map((booking) => [String(booking.screeningId), booking]),
     );
+    const bookingsById = new Map(
+        bookings.map((booking) => [`booking-${booking.bookingId}`, booking]),
+    );
     const ticketCount = items.reduce((total, item) => total + item.seats.length, 0);
 
     return (
@@ -86,7 +89,7 @@ function CheckoutSummary({ items, bookings, totalCents, isFinal }) {
             {items.length > 0 ? (
                 <ul className="summary-item-list">
                     {items.map((item) => {
-                        const booking = bookingsByScreening.get(String(item.screeningId));
+                        const booking = bookingsById.get(item.id) ?? bookingsByScreening.get(String(item.screeningId));
 
                         return (
                             <li className="summary-item" key={item.id}>
@@ -281,7 +284,7 @@ export default function CheckoutPage({ user, authState }) {
                     throw new Error("This reservation was not found in your account.");
                 }
 
-                const record = prepareExistingReservation(booking, user);
+                const record = prepareExistingReservation(booking, user, result.bookings);
 
                 if (controller.signal.aborted) {
                     return;
