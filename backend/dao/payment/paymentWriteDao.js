@@ -14,14 +14,14 @@ export async function createPaymentAttempt({
             id, booking_id, checkout_attempt_id,
             amount_cents, currency, expires_at
          )
-         SELECT $1, o.id, $3, $4, $5, $6
+         SELECT $1, o.id, $3, $4, $5::VARCHAR, $6
          FROM orders o
          JOIN order_statuses s ON s.id = o.status_id
          WHERE o.id = $2
            AND s.name = 'pending_payment'
            AND o.checkout_attempt_id = $3::UUID
            AND o.amount_cents = $4
-           AND o.currency = $5
+           AND o.currency = $5::VARCHAR
            AND o.payment_expires_at = $6::TIMESTAMPTZ
            AND o.payment_expires_at > NOW()
          FOR UPDATE OF o
@@ -55,11 +55,11 @@ export async function updatePaymentStatus({
 }, database = pool) {
     const result = await database.query(
         `UPDATE payment_attempts
-         SET status = $3,
+         SET status = $3::VARCHAR,
              stripe_payment_intent_id = COALESCE($4, stripe_payment_intent_id),
              completed_at = CASE
-                 WHEN $3 = 'paid' THEN NOW()
-                 WHEN $3 IN ('expired', 'cancelled', 'failed')
+                 WHEN $3::VARCHAR = 'paid' THEN NOW()
+                 WHEN $3::VARCHAR IN ('expired', 'cancelled', 'failed')
                  THEN COALESCE(completed_at, NOW())
                  ELSE completed_at
              END,

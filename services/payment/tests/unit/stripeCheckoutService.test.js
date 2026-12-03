@@ -53,7 +53,7 @@ describe('Stripe Checkout service', () => {
             stripe.checkout.sessions.create.mock.calls[0];
 
         expect(params.mode).toBe('payment');
-        expect(params.payment_method_types).toEqual(['card']);
+        expect(params.allowed_payment_method_types).toEqual(['card']);
         expect(params.customer_email).toBe('guest@example.com');
         expect(params.client_reference_id).toBe('123');
 

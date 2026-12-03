@@ -7,6 +7,8 @@ import pg from "pg";
 import { afterAll, beforeAll, describe, expect, test } from "@jest/globals";
 
 import { findBookingById, listBookingSeats, listOccupiedSeatsForScreening } from "../../dao/booking/bookingReadDao.js";
+import { findPaymentById } from "../../dao/payment/paymentReadDao.js";
+
 import {
     withBookingTransaction,
     insertBookingSeats,
@@ -14,10 +16,16 @@ import {
     expireInactiveBookings,
     replaceBookingSeats
 } from "../../dao/booking/bookingWriteDao.js";
+
 import {
     createHeldBooking, changeBookingSeats,
     preparePersistedBookingCheckout
 } from "../../services/bookingPersistenceService.js";
+
+import {
+    createPaymentAttempt,
+    updatePaymentStatus
+} from "../../dao/payment/paymentWriteDao.js";
 
 const databaseUrl = process.env.DB_TEST_URL;
 
@@ -483,6 +491,7 @@ describe("Persistent booking lifecycle with PostgreSQL", () => {
         expect(persistedBooking.amountCents)
             .toBe(booking.amountCents);
     });
+
     test("booking microservice HTTP decisions are committed to PostgreSQL by the backend", async () => {
         await withLiveBookingService(async bookingUrl => {
             const screeningId = await seedScreening();
@@ -549,4 +558,59 @@ describe("Persistent booking lifecycle with PostgreSQL", () => {
         });
     });
 
+    test.each(["paid", "expired", "failed"])(
+        "persists a payment attempt and transitions it to %s",
+        async (status) => {
+            const screeningId = await seedScreening();
+
+            const booking = await createBooking(
+                screeningId,
+                `${randomUUID()}@example.test`
+            );
+
+            const checkout = await prepareCheckout(
+                booking.bookingId,
+                Date.now()
+            );
+
+            const paymentId = await createPaymentAttempt({
+                bookingId: booking.bookingId,
+                checkoutAttemptId: checkout.checkoutAttemptId,
+                amountCents: checkout.amountCents,
+                currency: checkout.currency,
+                expiresAt: checkout.paymentExpiresAt
+            }, databasePool);
+
+            expect(paymentId).not.toBeNull();
+
+            const payment = await findPaymentById(
+                paymentId,
+                databasePool
+            );
+
+            expect(payment).toMatchObject({
+                id: paymentId,
+                bookingId: booking.bookingId,
+                checkoutAttemptId: checkout.checkoutAttemptId,
+                amountCents: checkout.amountCents,
+                currency: "eur",
+                status: "creating"
+            });
+
+            const updated = await updatePaymentStatus({
+                paymentId,
+                expectedStatus: "creating",
+                status
+            }, databasePool);
+
+            expect(updated).toBe(true);
+
+            const updatedPayment = await findPaymentById(
+                paymentId,
+                databasePool
+            );
+
+            expect(updatedPayment.status).toBe(status);
+            expect(updatedPayment.completedAt).toBeInstanceOf(Date);
+        });
 });

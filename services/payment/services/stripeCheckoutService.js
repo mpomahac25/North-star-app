@@ -183,7 +183,7 @@ export function createStripeCheckoutService({
             try {
                 session = await stripeClient.checkout.sessions.create({
                     mode: 'payment',
-                    payment_method_types: ['card'],
+                    allowed_payment_method_types: ['card'],
                     customer_email: email,
                     client_reference_id: String(bookingId),
                     line_items: [
@@ -208,7 +208,16 @@ export function createStripeCheckoutService({
                 }, {
                     idempotencyKey: `rio-payment-${paymentId}`
                 });
-            } catch {
+            } catch (error) {
+                console.error("Stripe Checkout Session creation failed:", {
+                    type: error.type,
+                    code: error.code,
+                    message: error.message,
+                    param: error.param,
+                    statusCode: error.statusCode,
+                    requestId: error.requestId
+                });
+
                 throw new StripeCheckoutError(
                     502,
                     'STRIPE_CHECKOUT_FAILED',
