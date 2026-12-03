@@ -37,31 +37,16 @@ function createDependencies(overrides = {}) {
     };
 }
 
+const CHECKOUT_BOOKING = { id: 123, screeningId: 7, userId: 12, email: "guest@example.com",
+    status: "held", amountCents: 2500, currency: "eur", holdExpiresAt: new Date("2026-11-26T12:15:00Z"),
+    paymentExpiresAt: null, checkoutAttemptId: null };
+const CHECKOUT_REQUEST = [{ bookingId: 123 }];
 function createCheckoutDependencies(overrides = {}) {
-    const booking = {
-        id: 123,
-        screeningId: 7,
-        email: "guest@example.com",
-        status: "held",
-        amountCents: 2500,
-        currency: "eur",
-        holdExpiresAt: new Date("2026-11-26T12:15:00Z"),
-        paymentExpiresAt: null,
-        checkoutAttemptId: null
-    };
-
     return {
-        transaction: jest.fn(async operation => operation({})),
-        findBooking: jest.fn(async () => booking),
-        lockBooking: jest.fn(async () => booking),
-        lockScreening: jest.fn(async () => SCREENING),
-        expireHolds: jest.fn(async () => undefined),
-        startCheckout: jest.fn(async () => true),
-        now: () => NOW,
-        plan: jest.fn(async details => planBookingCheckout(details, {
-            createId: () => "b37ed126-fd9a-430c-b9e1-0c82fc3a976e"
-        })),
-        ...overrides
+        customer: { id: 12 }, transaction: jest.fn(async operation => operation({})),
+        findBooking: jest.fn(async () => CHECKOUT_BOOKING), lockBooking: jest.fn(async () => CHECKOUT_BOOKING),
+        lockScreening: jest.fn(async () => SCREENING), startCheckout: jest.fn(async () => true),
+        now: () => NOW, plan: jest.fn(async details => planBookingCheckout(details)), ...overrides
     };
 }
 
@@ -306,154 +291,58 @@ describe("Persistent booking creation", () => {
 
 describe("Persistent Checkout preparation", () => {
     test("prepares an existing held booking", async () => {
-        const dependencies = createCheckoutDependencies();
-        const result = await preparePersistedBookingCheckout(123, dependencies);
-
-        expect(result).toEqual({
-            bookingId: 123,
-            checkoutAttemptId: "b37ed126-fd9a-430c-b9e1-0c82fc3a976e",
-            email: "guest@example.com",
-            amountCents: 2500,
-            currency: "eur",
-            paymentExpiresAt: "2026-11-26T12:10:00.000Z"
-        });
-        expect(dependencies.startCheckout).toHaveBeenCalledTimes(1);
+        const d = createCheckoutDependencies();
+        const result = await preparePersistedBookingCheckout(CHECKOUT_REQUEST, d);
+        expect(result).toMatchObject({ action: "start", bookings: [{ bookingId: 123, amountCents: 2500 }],
+            email: "guest@example.com", currency: "eur", amountCents: 2500, paymentExpiresAt: "2026-11-26T12:10:00.000Z" });
+        expect(d.startCheckout).toHaveBeenCalledTimes(1);
     });
-
-    test("grants a full 10-minute payment window near hold expiration", async () => {
-        const dependencies = createCheckoutDependencies({
-            now: () => Date.parse("2026-11-26T12:13:00Z")
-        });
-        const result = await preparePersistedBookingCheckout(123, dependencies);
-
+    test("grants a full ten-minute window near hold expiration", async () => {
+        const d = createCheckoutDependencies({ now: () => Date.parse("2026-11-26T12:13:00Z") });
+        const result = await preparePersistedBookingCheckout(CHECKOUT_REQUEST, d);
         expect(result.paymentExpiresAt).toBe("2026-11-26T12:23:00.000Z");
-        expect(dependencies.startCheckout).toHaveBeenCalledWith({
-            bookingId: 123,
-            checkoutAttemptId: "b37ed126-fd9a-430c-b9e1-0c82fc3a976e",
-            paymentExpiresAt: new Date("2026-11-26T12:23:00Z")
-        }, expect.anything());
+        expect(d.startCheckout).toHaveBeenCalledWith({ bookingId: 123, checkoutAttemptId: result.bookings[0].checkoutAttemptId,
+            paymentExpiresAt: new Date(result.paymentExpiresAt) }, expect.anything());
     });
-
-    test("reuses an existing Checkout deadline without extending it", async () => {
-        const dependencies = createCheckoutDependencies({
-            now: () => Date.parse("2026-11-26T12:16:00Z")
-        });
-        const pendingBooking = {
-            id: 123,
-            screeningId: 7,
-            email: "guest@example.com",
-            status: "pending_payment",
-            amountCents: 2500,
-            currency: "eur",
-            holdExpiresAt: new Date("2026-11-26T12:15:00Z"),
-            paymentExpiresAt: new Date("2026-11-26T12:23:00Z"),
-            checkoutAttemptId: "b37ed126-fd9a-430c-b9e1-0c82fc3a976e"
-        };
-        dependencies.findBooking.mockResolvedValue(pendingBooking);
-        dependencies.lockBooking.mockResolvedValue(pendingBooking);
-
-        const result = await preparePersistedBookingCheckout(123, dependencies);
-        expect(result.paymentExpiresAt).toBe("2026-11-26T12:23:00.000Z");
-        expect(result.checkoutAttemptId).toBe(pendingBooking.checkoutAttemptId);
-        expect(dependencies.startCheckout).not.toHaveBeenCalled();
+    test("reuses the existing deadline and attempt without a write", async () => {
+        const booking = { ...CHECKOUT_BOOKING, status: "pending_payment",
+            paymentExpiresAt: new Date("2026-11-26T12:23:00Z"), checkoutAttemptId: "b37ed126-fd9a-430c-b9e1-0c82fc3a976e" };
+        const d = createCheckoutDependencies({ now: () => Date.parse("2026-11-26T12:16:00Z"),
+            findBooking: async () => booking, lockBooking: async () => booking });
+        const result = await preparePersistedBookingCheckout(CHECKOUT_REQUEST, d);
+        expect(result).toMatchObject({ action: "reuse", paymentExpiresAt: "2026-11-26T12:23:00.000Z",
+            bookings: [{ bookingId: 123, checkoutAttemptId: booking.checkoutAttemptId }] });
+        expect(d.startCheckout).not.toHaveBeenCalled();
     });
-
-    test("allows Checkout for an active pay-later reservation", async () => {
-        const booking = {
-            id: 123,
-            screeningId: 7,
-            userId: 12,
-            email: "registered@example.com",
-            bookingMode: "pay_later",
-            status: "reserved",
-            holdExpiresAt: null,
-            paymentExpiresAt: null,
-            checkoutAttemptId: null,
-            amountCents: 2500,
-            currency: "eur"
-        };
-
-        const dependencies = createCheckoutDependencies({
-            findBooking: jest.fn(async () => booking),
-            lockBooking: jest.fn(async () => booking)
-        });
-
-        const result = await preparePersistedBookingCheckout(
-            123,
-            dependencies
-        );
-
-        expect(result.bookingId).toBe(123);
-        expect(dependencies.startCheckout).toHaveBeenCalledTimes(1);
+    test("allows active pay-later reservations but rejects the elapsed cutoff", async () => {
+        const booking = { ...CHECKOUT_BOOKING, bookingMode: "pay_later", status: "reserved", holdExpiresAt: null };
+        const d = createCheckoutDependencies({ findBooking: async () => booking, lockBooking: async () => booking });
+        expect((await preparePersistedBookingCheckout(CHECKOUT_REQUEST, d)).action).toBe("start");
+        const expired = createCheckoutDependencies({ findBooking: async () => booking, lockBooking: async () => booking,
+            now: () => Date.parse("2026-11-26T16:01:00Z") });
+        await expect(preparePersistedBookingCheckout(CHECKOUT_REQUEST, expired)).rejects.toMatchObject({ status: 409, code: "RESERVATION_DEADLINE_PASSED" });
+        expect(expired.startCheckout).not.toHaveBeenCalled();
     });
-
-    test("rejects Checkout after the reservation deadline", async () => {
-        const booking = {
-            id: 123,
-            screeningId: 7,
-            userId: 12,
-            email: "registered@example.com",
-            bookingMode: "pay_later",
-            status: "reserved",
-            holdExpiresAt: null,
-            paymentExpiresAt: null,
-            checkoutAttemptId: null,
-            amountCents: 2500,
-            currency: "eur"
-        };
-
-        const dependencies = createCheckoutDependencies({
-            findBooking: jest.fn(async () => booking),
-            lockBooking: jest.fn(async () => booking),
-            now: () => Date.parse("2026-11-26T16:01:00Z")
-        });
-
-        await expect(
-            preparePersistedBookingCheckout(123, dependencies)
-        ).rejects.toMatchObject({
-            status: 409,
-            code: "RESERVATION_DEADLINE_PASSED"
-        });
-
-        expect(dependencies.startCheckout).not.toHaveBeenCalled();
+    test("preserves the original deadline of a migrated checkout started before cutoff", async () => {
+        const booking = { ...CHECKOUT_BOOKING, bookingMode: "pay_later", status: "pending_payment", holdExpiresAt: null,
+            paymentExpiresAt: new Date("2026-11-26T16:08:00Z"), checkoutAttemptId: "b37ed126-fd9a-430c-b9e1-0c82fc3a976e" };
+        const d = createCheckoutDependencies({ findBooking: async () => booking, lockBooking: async () => booking,
+            now: () => Date.parse("2026-11-26T16:03:00Z") });
+        const result = await preparePersistedBookingCheckout(CHECKOUT_REQUEST, d);
+        expect(result).toMatchObject({ action: "reuse", paymentExpiresAt: "2026-11-26T16:08:00.000Z",
+            bookings: [{ bookingId: 123, checkoutAttemptId: booking.checkoutAttemptId }] });
+        expect(d.startCheckout).not.toHaveBeenCalled();
     });
-
-    test("preserves a checkout started before the reservation cutoff", async () => {
-        const checkoutAttemptId =
-            "b37ed126-fd9a-430c-b9e1-0c82fc3a976e";
-
-        const booking = {
-            id: 123,
-            screeningId: 7,
-            userId: 12,
-            email: "registered@example.com",
-            bookingMode: "pay_later",
-            status: "pending_payment",
-            amountCents: 2500,
-            currency: "eur",
-            holdExpiresAt: null,
-            paymentExpiresAt: new Date("2026-11-26T16:08:00Z"),
-            checkoutAttemptId
-        };
-
-        const dependencies = createCheckoutDependencies({
-            findBooking: jest.fn(async () => booking),
-            lockBooking: jest.fn(async () => booking),
-            now: () => Date.parse("2026-11-26T16:03:00Z")
-        });
-
-        const result = await preparePersistedBookingCheckout(
-            123,
-            dependencies
-        );
-
-        expect(result).toMatchObject({
-            bookingId: 123,
-            checkoutAttemptId,
-            paymentExpiresAt: "2026-11-26T16:08:00.000Z"
-        });
-
-        expect(dependencies.startCheckout)
-            .not.toHaveBeenCalled();
+    test("locks screenings in order, validates all owners and starts every booking together", async () => {
+        const bookings = new Map([[123, { ...CHECKOUT_BOOKING, screeningId: 8 }], [124, { ...CHECKOUT_BOOKING, id: 124, screeningId: 7 }]]);
+        const d = createCheckoutDependencies({ findBooking: async id => bookings.get(id), lockBooking: async id => bookings.get(id) });
+        const result = await preparePersistedBookingCheckout([{ bookingId: 124 }, { bookingId: 123 }], d);
+        expect(d.lockScreening.mock.calls.map(call => call[0])).toEqual([7, 8]);
+        expect(result.bookings.map(booking => booking.bookingId)).toEqual([123, 124]);
+        expect(d.startCheckout).toHaveBeenCalledTimes(2);
+        bookings.get(124).userId = 99;
+        d.startCheckout.mockClear();
+        await expect(preparePersistedBookingCheckout([{ bookingId: 123 }, { bookingId: 124 }], d)).rejects.toMatchObject({ code: "BOOKING_ACCESS_DENIED" });
+        expect(d.startCheckout).not.toHaveBeenCalled();
     });
 });

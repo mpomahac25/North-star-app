@@ -177,22 +177,26 @@ describe("Booking validation API", () => {
     });
 
     test("allows Checkout near the original hold deadline", async () => {
+        const now = new Date().toISOString();
         const response = await request(createTestApp())
-            .post("/internal/bookings/checkout/validate")
-            .send({
-                status: "held",
-                holdExpiresAt: new Date(Date.now() + 2 * 60 * 1000).toISOString(),
-                paymentExpiresAt: null
-            })
-            .expect(200);
-        expect(response.body).toEqual({ valid: true });
+            .post("/internal/bookings/checkout/plan")
+            .send({ customer: { id: 12 }, now, bookings: [{
+                booking: { id: 123, userId: 12, email: "customer@example.com", amountCents: 1250, currency: "eur",
+                    status: "held", holdExpiresAt: new Date(Date.parse(now) + 120000).toISOString() },
+                screeningStartTime: new Date(Date.parse(now) + 86400000).toISOString()
+            }] }).expect(200);
+        expect(response.body).toMatchObject({ valid: true, action: "start", paymentExpiresAt: new Date(Date.parse(now) + 600000).toISOString() });
     });
 
     test("rejects expired selection holds", async () => {
+        const now = new Date().toISOString();
         const response = await request(createTestApp())
-            .post("/internal/bookings/checkout/validate")
-            .send({ status: "held", holdExpiresAt: new Date(Date.now() - 60000).toISOString() })
-            .expect(409);
+            .post("/internal/bookings/checkout/plan")
+            .send({ customer: { id: 12 }, now, bookings: [{
+                booking: { id: 123, userId: 12, email: "customer@example.com", amountCents: 1250, currency: "eur",
+                    status: "held", holdExpiresAt: new Date(Date.parse(now) - 60000).toISOString() },
+                screeningStartTime: new Date(Date.parse(now) + 86400000).toISOString()
+            }] }).expect(409);
         expect(response.body.error.code).toBe("SELECTION_EXPIRED");
     });
 
@@ -421,17 +425,19 @@ describe("Booking lifecycle processing API", () => {
         expect(rejected.body.error.code).toBe("BOOKING_ACCESS_DENIED");
     });
 
-    test("plans a fresh checkout attempt", async () => {
+    test("plans fresh checkout attempts for all bookings through one route", async () => {
+        const booking = { id: 123, userId: 12, email: "customer@example.com", amountCents: 1250, currency: "eur",
+            status: "held", holdExpiresAt: "2026-11-26T12:15:00.000Z" };
         const response = await request(createTestApp())
             .post("/internal/bookings/checkout/plan")
-            .send({
-                booking: { status: "held", holdExpiresAt: "2026-11-26T12:15:00.000Z" },
-                screeningStartTime: screening.startTime,
-                now
-            })
-            .expect(200);
+            .send({ customer: { id: 12 }, now, bookings: [
+                { booking, screeningStartTime: screening.startTime },
+                { booking: { ...booking, id: 124 }, screeningStartTime: screening.startTime }
+            ] }).expect(200);
         expect(response.body.action).toBe("start");
-        expect(response.body.checkoutAttemptId).toMatch(/^[0-9a-f-]{36}$/);
+        expect(response.body.bookings).toHaveLength(2);
+        expect(response.body.bookings[0].checkoutAttemptId).toMatch(/^[0-9a-f-]{36}$/);
+        expect(response.body.bookings[0].checkoutAttemptId).not.toBe(response.body.bookings[1].checkoutAttemptId);
         expect(response.body.paymentExpiresAt).toBe("2026-11-26T12:10:00.000Z");
     });
 });

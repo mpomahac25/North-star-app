@@ -140,28 +140,6 @@ export function validateBookingCreation({
     return { valid: true };
 }
 
-export function validateCheckoutEligibility({ status, holdExpiresAt, paymentExpiresAt } = {}, now = Date.now()) {
-    if (status === "held") {
-        if (!Number.isFinite(Date.parse(holdExpiresAt)) || Date.parse(holdExpiresAt) <= now) {
-            fail(409, "SELECTION_EXPIRED", "The seat selection hold has expired.");
-        }
-        return { valid: true };
-    }
-
-    if (status === "pending_payment") {
-        if (!Number.isFinite(Date.parse(paymentExpiresAt)) || Date.parse(paymentExpiresAt) <= now) {
-            fail(409, "PAYMENT_WINDOW_EXPIRED", "The payment window has expired.");
-        }
-        return { valid: true };
-    }
-
-    if (status === "reserved") {
-        return { valid: true };
-    }
-
-    fail(409, "BOOKING_NOT_PAYABLE", "The booking cannot proceed to payment.");
-}
-
 export function validatePaymentTransition({ currentStatus, status } = {}) {
     if (!["paid", "failed", "expired"].includes(status)) {
         fail(400, "INVALID_PAYMENT_STATUS", "The payment status is invalid.");

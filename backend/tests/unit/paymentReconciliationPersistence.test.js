@@ -1,76 +1,143 @@
 import { jest } from "@jest/globals";
 import { applyPaymentReconciliation } from "../../services/paymentPersistenceService.js";
 import { synchronizePendingBookingPayment } from "../../services/paymentService.js";
-
-const PAYMENT_ID = "8f3b3e0b-8a1d-4b82-9fd6-2ef79a809a50";
-const CHECKOUT_ID = "b37ed126-fd9a-430c-b9e1-0c82fc3a976e";
-const payment = {
-    id: PAYMENT_ID, bookingId: 123, checkoutAttemptId: CHECKOUT_ID,
-    stripeSessionId: "cs_test_abc", status: "pending_payment",
-    expiresAt: new Date("2026-11-26T10:00:00Z")
-};
+import {
+    BOOKINGS,
+    NOW,
+    GROUP_ID,
+    SESSION,
+    group
+} from "../../../services/payment/tests/helpers/checkoutFixtures.js";
+const payment = group({
+    status: "pending_payment",
+    stripeSessionId: SESSION.stripeSessionId,
+    expiresAt: new Date(NOW).toISOString()
+});
 const decision = {
-    paymentId: PAYMENT_ID, checkoutAttemptId: CHECKOUT_ID,
-    expectedStatus: "pending_payment", stripeSessionId: "cs_test_abc",
-    status: "expired", stripePaymentIntentId: null
+    paymentGroupId: GROUP_ID,
+    expectedStatus: "pending_payment",
+    expectedStripeSessionId: SESSION.stripeSessionId,
+    stripeSessionId: SESSION.stripeSessionId,
+    status: "expired",
+    stripePaymentIntentId: null
 };
+
 function deps(overrides = {}) {
     return {
         transaction: jest.fn(async operation => operation({})),
         findPayment: jest.fn(async () => payment),
         changeStatus: jest.fn(async () => true),
         queueSync: jest.fn(async () => true),
-        now: () => Date.parse("2026-11-26T10:01:00Z"),
+        now: () => NOW + 1000,
         ...overrides
     };
 }
 
-describe("Backend payment persistence", () => {
-    test("atomically writes microservice-confirmed reconciliation outcome", async () => {
+describe("Group reconciliation persistence", () => {
+    test("atomically records the outcome and queues every booking", async () => {
         const d = deps();
+
         expect(await applyPaymentReconciliation(decision, d)).toBe(true);
-        expect(d.changeStatus).toHaveBeenCalledWith({
-            paymentId: PAYMENT_ID, expectedStatus: "pending_payment", status: "expired", stripePaymentIntentId: null
-        }, expect.anything());
-        expect(d.queueSync).toHaveBeenCalledWith(PAYMENT_ID, "expired", expect.anything());
+        expect(d.changeStatus).toHaveBeenCalledWith(expect.objectContaining({
+            paymentGroupId: GROUP_ID,
+            status: "expired"
+        }), expect.anything());
+
+        for (const booking of BOOKINGS) {
+            expect(d.queueSync).toHaveBeenCalledWith(booking.paymentId, "expired", expect.anything());
+        }
+
+        expect(d.queueSync).toHaveBeenCalledTimes(2);
     });
+
     test("rejects stale states, preserving concurrent payment updates", async () => {
         const d = deps({ findPayment: jest.fn(async () => ({ ...payment, status: "paid" })) });
+
         expect(await applyPaymentReconciliation(decision, d)).toBe(false);
         expect(d.changeStatus).not.toHaveBeenCalled();
     });
-    test("rejects invalid persistence instructions", async () => {
+
+    test("rejects invalid instructions", async () => {
         const d = deps();
-        await expect(applyPaymentReconciliation({ ...decision, status: "refunded" }, d)).rejects.toThrow(RangeError);
+        await expect(
+            applyPaymentReconciliation(
+                { ...decision, status: "refunded" },
+                d
+            )
+        ).rejects.toThrow(RangeError);
+
         expect(d.transaction).not.toHaveBeenCalled();
+    });
+
+    test("recovered session can close a creating group", async () => {
+        const d = deps({
+            findPayment: async () => ({
+                ...payment,
+                status: "creating",
+                stripeSessionId: null
+            })
+        });
+
+        expect(await applyPaymentReconciliation({
+            ...decision,
+            expectedStatus: "creating",
+            expectedStripeSessionId: null
+        }, d)).toBe(true);
     });
 });
 
-describe("Backend booking-payment coordination", () => {
-    const entry = { paymentId: PAYMENT_ID, bookingId: 123, checkoutAttemptId: CHECKOUT_ID, status: "paid" };
-    test("synchronizes only authoritative pending work", async () => {
-        const synchronize = jest.fn(async () => ({ bookingId: 123, status: "paid" }));
-        const markSynced = jest.fn(async () => true);
+describe("Booking payment synchronization", () => {
+    const {
+        paymentId,
+        bookingId,
+        checkoutAttemptId
+    } = BOOKINGS[0];
+    const entry = {
+        paymentId,
+        bookingId,
+        checkoutAttemptId,
+        status: "paid"
+    };
+
+    test("synchronizes only authoritative pending work by its exact ID", async () => {
+        const findPending = jest.fn(async () => entry),
+            synchronize = jest.fn(),
+            markSynced = jest.fn(async () => true);
+
         expect(await synchronizePendingBookingPayment(entry, {
-            listPending: jest.fn(async () => [entry]), synchronize, markSynced, markFailed: jest.fn()
+            findPending,
+            synchronize,
+            markSynced
         })).toBe(true);
+        expect(findPending).toHaveBeenCalledWith(paymentId);
         expect(synchronize).toHaveBeenCalledWith(entry);
-        expect(markSynced).toHaveBeenCalledWith(PAYMENT_ID, "paid");
+        expect(markSynced).toHaveBeenCalledWith(paymentId, "paid");
     });
-    test("does not allow fabricated sync work", async () => {
+
+    test("rejects fabricated work", async () => {
         const synchronize = jest.fn();
+
         expect(await synchronizePendingBookingPayment(entry, {
-            listPending: jest.fn(async () => []), synchronize
+            findPending: async () => null,
+            synchronize
+        })).toBe(false);
+        expect(await synchronizePendingBookingPayment(entry, {
+            findPending: async () => ({ ...entry, bookingId: 999 }),
+            synchronize
         })).toBe(false);
         expect(synchronize).not.toHaveBeenCalled();
     });
+
     test("records failed coordination for retry", async () => {
         const markFailed = jest.fn(async () => true);
         await expect(synchronizePendingBookingPayment(entry, {
-            listPending: jest.fn(async () => [entry]),
-            synchronize: async () => { throw new Error("Booking unavailable."); },
-            markSynced: jest.fn(), markFailed
+            findPending: async () => entry,
+            synchronize: async () => {
+                throw new Error("Booking unavailable.");
+            },
+            markFailed
         })).rejects.toThrow("Booking unavailable.");
-        expect(markFailed).toHaveBeenCalledWith(PAYMENT_ID, "paid", "Booking unavailable.");
+
+        expect(markFailed).toHaveBeenCalledWith(paymentId, "paid", "Booking unavailable.");
     });
 });

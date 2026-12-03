@@ -50,10 +50,6 @@ export function validateBookingRequest(details, options = {}) {
     return callBookingRule("/internal/bookings/validate", details, options);
 }
 
-export function validateBookingCheckout(details, options = {}) {
-    return callBookingRule("/internal/bookings/checkout/validate", details, options);
-}
-
 export function validateBookingPaymentResult(details, options = {}) {
     return callBookingRule("/internal/bookings/payment-result/validate", details, options);
 }
@@ -129,13 +125,25 @@ export async function planBookingCreation(details, options = {}) {
 
 export async function planBookingCheckout(details, options = {}) {
     const result = await callBookingRule("/internal/bookings/checkout/plan", details, options);
-    if (
-        !["start", "reuse"].includes(result.action) ||
-        typeof result.checkoutAttemptId !== "string" ||
-        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(result.checkoutAttemptId) ||
-        !Number.isFinite(Date.parse(result.paymentExpiresAt)) ||
-        (result.action === "reuse" && result.checkoutAttemptId !== details.booking.checkoutAttemptId)
-    ) invalidPlan();
+    const source = details.bookings.map(item => item.booking);
+    const expiration = Date.parse(result.paymentExpiresAt);
+    const expectedAction = source.every(booking => booking.status === "pending_payment") ? "reuse" : "start";
+    if (result.action !== expectedAction || !Array.isArray(result.bookings) || result.bookings.length !== source.length ||
+        result.email !== source[0].email || result.currency !== "eur" ||
+        !Number.isFinite(expiration) || expiration <= Date.parse(details.now) ||
+        (result.action === "start" && expiration > Date.parse(details.now) + 10 * 60 * 1000) ||
+        new Set(result.bookings.map(item => item.checkoutAttemptId)).size !== source.length) invalidPlan();
+    let total = 0;
+    for (let index = 0; index < source.length; index++) {
+        const item = result.bookings[index];
+        const booking = source[index];
+        if (item.bookingId !== booking.id || item.amountCents !== booking.amountCents || booking.currency !== result.currency ||
+            !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(item.checkoutAttemptId ?? "") ||
+            (result.action === "reuse" && (item.checkoutAttemptId !== booking.checkoutAttemptId || expiration !== new Date(booking.paymentExpiresAt).getTime())) ||
+            (result.action === "start" && !["held", "reserved"].includes(booking.status))) invalidPlan();
+        total += item.amountCents;
+    }
+    if (total !== result.amountCents || !Number.isSafeInteger(total) || total < 50) invalidPlan();
     return result;
 }
 

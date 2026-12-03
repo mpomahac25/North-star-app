@@ -6,8 +6,8 @@ import { createPaymentRouter } from "../../routes/paymentRoutes.js";
 import { PaymentPreparationError } from "../../services/paymentService.js";
 
 const SESSION = {
-    bookingId: 123,
-    paymentId: "8f3b3e0b-8a1d-4b82-9fd6-2ef79a809a50",
+    paymentGroupId: "8f3b3e0b-8a1d-4b82-9fd6-2ef79a809a50",
+    bookings: [{ bookingId: 123, amountCents: 1250 }], amountCents: 1250, currency: "eur",
     stripeSessionId: "cs_test_example",
     checkoutUrl: "https://checkout.stripe.com/example",
     status: "pending_payment",
@@ -37,10 +37,7 @@ describe("Payment Checkout API", () => {
 
         expect(response.body).toEqual(SESSION);
         expect(checkout).toHaveBeenCalledTimes(1);
-        expect(checkout).toHaveBeenCalledWith(123, {
-            customer: null,
-            guestToken: null
-        });
+        expect(checkout).toHaveBeenCalledWith([{ bookingId: 123, guestToken: null }], { customer: null });
     });
 
     test("returns an existing Checkout Session", async () => {
@@ -56,10 +53,15 @@ describe("Payment Checkout API", () => {
 
         expect(response.body).toEqual(SESSION);
         expect(checkout).toHaveBeenCalledTimes(1);
-        expect(checkout).toHaveBeenCalledWith(123, {
-            customer: null,
-            guestToken: null
-        });
+        expect(checkout).toHaveBeenCalledWith([{ bookingId: 123, guestToken: null }], { customer: null });
+    });
+
+    test("normalizes multiple bookings and their individual guest credentials", async () => {
+        const checkout = jest.fn(async () => ({ ...SESSION, bookings: [{ bookingId: 123, amountCents: 1250 }, { bookingId: 124, amountCents: 1250 }], amountCents: 2500, reused: false }));
+        const response = await request(createTestApp(checkout)).post("/api/payments/checkout-sessions")
+            .send({ bookings: [{ bookingId: 124, bookingAccessToken: "B".repeat(43) }, { bookingId: 123, bookingAccessToken: "A".repeat(43) }] }).expect(201);
+        expect(response.body.bookings).toHaveLength(2);
+        expect(checkout).toHaveBeenCalledWith([{ bookingId: 123, guestToken: "A".repeat(43) }, { bookingId: 124, guestToken: "B".repeat(43) }], { customer: null });
     });
 
     test.each([

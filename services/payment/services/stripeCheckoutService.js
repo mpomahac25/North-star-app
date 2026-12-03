@@ -1,9 +1,6 @@
 import { createStripeClient } from './stripeClient.js';
 
-const UUID_PATTERN =
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-const PAYMENT_WINDOW_MS = 10 * 60 * 1000;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export class StripeCheckoutError extends Error {
     constructor(status, code, message) {
@@ -13,153 +10,98 @@ export class StripeCheckoutError extends Error {
     }
 }
 
-function validateCheckoutDetails(details, currentTime) {
-    if (
-        !details ||
-        typeof details !== 'object' ||
-        Array.isArray(details)
-    ) {
-        throw new StripeCheckoutError(
-            400, 'INVALID_CHECKOUT_REQUEST', 'Payment details are required.'
-        );
-    }
-
-    const {
-        bookingId,
-        paymentId,
-        checkoutAttemptId,
-        email,
-        amountCents,
-        currency,
-        paymentExpiresAt
-    } = details;
-
-    if (!Number.isSafeInteger(bookingId) ||
-        bookingId < 1 ||
-        bookingId > 2147483647) {
-        throw new StripeCheckoutError(
-            400, 'INVALID_BOOKING_ID', 'A valid booking ID is required.'
-        );
-    }
-
-    if (typeof paymentId !== 'string' ||
-        !UUID_PATTERN.test(paymentId)) {
-        throw new StripeCheckoutError(
-            400, 'INVALID_PAYMENT_ID', 'A valid payment UUID is required.'
-        );
-    }
-
-    if (typeof checkoutAttemptId !== 'string' ||
-        !UUID_PATTERN.test(checkoutAttemptId)) {
-        throw new StripeCheckoutError(
-            400, 'INVALID_CHECKOUT_ATTEMPT_ID',
-            'A valid checkout attempt UUID is required.'
-        );
-    }
-
-    if (typeof email !== 'string' ||
-        email.length > 254 ||
-        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-        throw new StripeCheckoutError(
-            400, 'INVALID_EMAIL', 'A valid email address is required.'
-        );
-    }
-
-    if (!Number.isSafeInteger(amountCents) ||
-        amountCents < 50 ||
-        amountCents > 99999999) {
-        throw new StripeCheckoutError(
-            400, 'INVALID_AMOUNT', 'The payment amount is invalid.'
-        );
-    }
-
-    if (currency !== 'eur') {
-        throw new StripeCheckoutError(
-            400, 'INVALID_CURRENCY', 'The supported currency is eur.'
-        );
-    }
-
-    const expiration = typeof paymentExpiresAt === 'string'
-        ? Date.parse(paymentExpiresAt)
-        : NaN;
-
-    if (!Number.isFinite(expiration) ||
-        !/(Z|[+-]\d{2}:\d{2})$/i.test(paymentExpiresAt)) {
-        throw new StripeCheckoutError(
-            400, 'INVALID_PAYMENT_DEADLINE',
-            'A valid payment deadline with a timezone is required.'
-        );
-    }
-
-    if (expiration <= currentTime) {
-        throw new StripeCheckoutError(
-            409, 'PAYMENT_WINDOW_EXPIRED',
-            'The payment window has expired.'
-        );
-    }
-
-    if (expiration > currentTime + PAYMENT_WINDOW_MS) {
-        throw new StripeCheckoutError(
-            400, 'INVALID_PAYMENT_DEADLINE',
-            'The payment deadline cannot exceed 10 minutes.'
-        );
-    }
-
-    return details;
-}
-
 function validateRedirectUrl(value, variableName) {
     try {
         const url = new URL(value);
+        const local = url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname);
 
-        const isLocalDevelopment =
-            url.protocol === 'http:' &&
-            ['localhost', '127.0.0.1'].includes(url.hostname);
-
-        if (
-            (url.protocol !== 'https:' && !isLocalDevelopment) ||
-            url.username ||
-            url.password
-        ) {
-            throw new Error('Invalid redirect URL');
+        if ((url.protocol !== 'https:' && !local) || url.username || url.password) {
+            throw new Error();
         }
     } catch {
-        throw new StripeCheckoutError(
-            503,
-            'STRIPE_CONFIGURATION_ERROR',
-            `${variableName} is missing or invalid.`
-        );
+        throw new StripeCheckoutError(503, 'STRIPE_CONFIGURATION_ERROR', `${variableName} is missing or invalid.`);
     }
 }
 
-export function createStripeCheckoutService({
-    stripe,
-    now = () => Date.now(),
+// Persist this exact payload before contacting Stripe. Both normal execution
+// and recovery use the same request, even if environment URLs later change.
+export function buildStripeCheckoutRequest(details, {
     successUrl = process.env.STRIPE_SUCCESS_URL,
     cancelUrl = process.env.STRIPE_CANCEL_URL
 } = {}) {
+    validateRedirectUrl(successUrl, 'STRIPE_SUCCESS_URL');
+    validateRedirectUrl(cancelUrl, 'STRIPE_CANCEL_URL');
+
+    if (!successUrl.includes('{CHECKOUT_SESSION_ID}')) {
+        throw new StripeCheckoutError(
+            503,
+            'STRIPE_CONFIGURATION_ERROR',
+            'The success URL must include {CHECKOUT_SESSION_ID}.'
+        );
+    }
+
+    return {
+        mode: 'payment',
+        allowed_payment_method_types: ['card'],
+        customer_email: details.email,
+        client_reference_id: details.proposedPaymentGroupId,
+        line_items: details.bookings.map(booking => ({
+            price_data: {
+                currency: details.currency,
+                unit_amount: booking.amountCents,
+                product_data: { name: `Rio Theaters booking ${booking.bookingId}` }
+            },
+            quantity: 1
+        })),
+        metadata: { paymentGroupId: details.proposedPaymentGroupId },
+        success_url: successUrl,
+        cancel_url: cancelUrl
+    };
+}
+
+export function createStripeCheckoutService({ stripe } = {}) {
     let stripeClient = stripe;
 
     return {
-        async createCheckoutSession(input) {
-            const details = validateCheckoutDetails(input, now());
+        // No deadline check here: the recovery worker must be able to replay
+        // a lost create response after expiry, without publishing its URL.
+        async createCheckoutSession(payment) {
+            const payload = payment?.stripeRequest;
+            const bookings = payment?.bookings;
 
-            validateRedirectUrl(successUrl, 'STRIPE_SUCCESS_URL');
-            validateRedirectUrl(cancelUrl, 'STRIPE_CANCEL_URL');
-
-            if (!successUrl.includes('{CHECKOUT_SESSION_ID}')) {
+            if (
+                !UUID.test(payment?.id ?? '') ||
+                !Array.isArray(bookings) ||
+                !bookings.length ||
+                payload?.mode !== 'payment' ||
+                payload.metadata?.paymentGroupId !== payment.id ||
+                payload.client_reference_id !== payment.id ||
+                !Array.isArray(payload.line_items) ||
+                payload.line_items.length !== bookings.length ||
+                !Array.isArray(payload.allowed_payment_method_types) ||
+                payload.allowed_payment_method_types.length !== 1 ||
+                payload.allowed_payment_method_types[0] !== 'card' ||
+                payload.line_items.some((line, index) =>
+                    line.quantity !== 1 ||
+                    line.price_data?.currency !== payment.currency ||
+                    line.price_data?.unit_amount !== bookings[index].amountCents ||
+                    line.price_data?.product_data?.name !== `Rio Theaters booking ${bookings[index].bookingId}`
+                ) ||
+                bookings.reduce((total, item) => total + item.amountCents, 0) !== payment.amountCents
+            ) {
                 throw new StripeCheckoutError(
-                    503,
-                    'STRIPE_CONFIGURATION_ERROR',
-                    'The success URL must include {CHECKOUT_SESSION_ID}.'
+                    502,
+                    'INVALID_STRIPE_REQUEST',
+                    'The stored Stripe request is inconsistent.'
                 );
             }
 
+            validateRedirectUrl(payload.success_url, 'STRIPE_SUCCESS_URL');
+            validateRedirectUrl(payload.cancel_url, 'STRIPE_CANCEL_URL');
+
             if (!stripeClient) {
                 try {
-                    stripeClient = createStripeClient(
-                        process.env.STRIPE_SECRET_KEY
-                    );
+                    stripeClient = createStripeClient(process.env.STRIPE_SECRET_KEY);
                 } catch {
                     throw new StripeCheckoutError(
                         503,
@@ -169,55 +111,20 @@ export function createStripeCheckoutService({
                 }
             }
 
-            const {
-                bookingId,
-                paymentId,
-                checkoutAttemptId,
-                email,
-                amountCents,
-                currency
-            } = details;
-
             let session;
 
             try {
-                session = await stripeClient.checkout.sessions.create({
-                    mode: 'payment',
-                    allowed_payment_method_types: ['card'],
-                    customer_email: email,
-                    client_reference_id: String(bookingId),
-                    line_items: [
-                        {
-                            price_data: {
-                                currency,
-                                unit_amount: amountCents,
-                                product_data: {
-                                    name: `Rio Theaters booking ${bookingId}`
-                                }
-                            },
-                            quantity: 1
-                        }
-                    ],
-                    metadata: {
-                        bookingId: String(bookingId),
-                        paymentId,
-                        checkoutAttemptId
-                    },
-                    success_url: successUrl,
-                    cancel_url: cancelUrl
-                }, {
-                    idempotencyKey: `rio-payment-${paymentId}`
+                session = await stripeClient.checkout.sessions.create(payload, {
+                    idempotencyKey: `rio-payment-${payment.id}`
                 });
             } catch (error) {
-                console.error("Stripe Checkout Session creation failed:", {
+                console.error('Stripe Checkout Session creation failed:', {
                     type: error.type,
                     code: error.code,
-                    message: error.message,
                     param: error.param,
                     statusCode: error.statusCode,
                     requestId: error.requestId
                 });
-
                 throw new StripeCheckoutError(
                     502,
                     'STRIPE_CHECKOUT_FAILED',
@@ -225,24 +132,20 @@ export function createStripeCheckoutService({
                 );
             }
 
-            if (
-                typeof session?.id !== 'string' ||
-                typeof session?.url !== 'string' ||
-                !session.url.startsWith('https://')
-            ) {
+            if (typeof session?.id !== 'string' || !session.id.startsWith('cs_test_')) {
                 throw new StripeCheckoutError(
                     502,
                     'INVALID_STRIPE_RESPONSE',
-                    'Stripe returned incomplete Checkout Session details.'
+                    'Stripe returned invalid Checkout Session details.'
                 );
             }
-
+            // A replay of an already completed or expired session may have a
+            // null URL. Reconciliation only needs the ID; interactive checkout
+            // independently requires a usable URL before returning it.
             return {
-                bookingId,
-                paymentId,
-                checkoutAttemptId,
+                paymentGroupId: payment.id,
                 stripeSessionId: session.id,
-                checkoutUrl: session.url
+                checkoutUrl: session.url ?? null
             };
         }
     };

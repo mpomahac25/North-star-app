@@ -1,5 +1,6 @@
 import { jest } from "@jest/globals";
 import { synchronizeBookingPayment } from "../../services/bookingPersistenceService.js";
+import { validatePaymentTransition } from "../../../services/booking/services/bookingRules.js";
 
 const CHECKOUT_ID = "b37ed126-fd9a-430c-b9e1-0c82fc3a976e";
 const DETAILS = { bookingId: 123, checkoutAttemptId: CHECKOUT_ID, status: "paid" };
@@ -7,9 +8,8 @@ const BOOKING = { id: 123, status: "pending_payment", checkoutAttemptId: CHECKOU
 
 function createDependencies() {
     return {
-        findBooking: jest.fn(async () => BOOKING),
         lockBooking: jest.fn(async () => BOOKING),
-        validate: jest.fn(async () => ({ valid: true })),
+        validate: jest.fn(async details => validatePaymentTransition(details)),
         transaction: jest.fn(async operation => operation({})),
         update: jest.fn(async () => true)
     };
@@ -35,7 +35,6 @@ describe("Persistent booking payment synchronization", () => {
     test("handles duplicate payment confirmations", async () => {
         const dependencies = createDependencies();
         const paid = { ...BOOKING, status: "paid" };
-        dependencies.findBooking.mockResolvedValue(paid);
         dependencies.lockBooking.mockResolvedValue(paid);
 
         const result = await synchronizeBookingPayment(DETAILS, dependencies);
@@ -57,9 +56,7 @@ describe("Persistent booking payment synchronization", () => {
         const dependencies = createDependencies();
         dependencies.lockBooking.mockResolvedValue({ ...BOOKING, status: "expired" });
 
-        await expect(synchronizeBookingPayment(DETAILS, dependencies)).rejects.toThrow(
-            "The booking cannot transition to the requested status."
-        );
+        await expect(synchronizeBookingPayment(DETAILS, dependencies)).rejects.toMatchObject({ code: "INVALID_BOOKING_TRANSITION" });
         expect(dependencies.update).not.toHaveBeenCalled();
     });
 

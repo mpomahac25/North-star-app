@@ -33,15 +33,15 @@ function createEvent(type = 'checkout.session.completed') {
             object: {
                 id: 'cs_test_123',
                 object: 'checkout.session',
+                livemode: false,
+                mode: 'payment',
+                status: 'complete',
                 payment_status: 'paid',
                 payment_intent: 'pi_test_123',
                 amount_total: 2500,
                 currency: 'eur',
                 metadata: {
-                    bookingId: '123',
-                    paymentId: '8f3b3e0b-8a1d-4b82-9fd6-2ef79a809a50',
-                    checkoutAttemptId:
-                        'b37ed126-fd9a-430c-b9e1-0c82fc3a976e'
+                    paymentGroupId: '8f3b3e0b-8a1d-4b82-9fd6-2ef79a809a50'
                 }
             }
         }
@@ -74,14 +74,12 @@ describe('Stripe webhook verification API', () => {
             eventType: 'checkout.session.completed',
             ignored: false,
             stripeSessionId: 'cs_test_123',
+            sessionStatus: 'complete',
             paymentStatus: 'paid',
             stripePaymentIntentId: 'pi_test_123',
             amountCents: 2500,
             currency: 'eur',
-            bookingId: '123',
-            paymentId: '8f3b3e0b-8a1d-4b82-9fd6-2ef79a809a50',
-            checkoutAttemptId:
-                'b37ed126-fd9a-430c-b9e1-0c82fc3a976e'
+            paymentGroupId: '8f3b3e0b-8a1d-4b82-9fd6-2ef79a809a50'
         });
     });
 

@@ -1,4 +1,4 @@
-import {
+ï»¿import {
     formatSeatLabel,
     formatSeatSummary,
     getSelectedSeats,
@@ -101,7 +101,7 @@ describe("Backend seating layout integration", () => {
         expect(formatSeatSummary([
             { row: 3, number: 25 },
             { row: 0, number: 1 },
-        ])).toBe("Row 3 · Seats 25 · Wheelchair spaces W1");
+        ])).toBe("Row 3 \u00b7 Seats 25 \u00b7 Wheelchair spaces W1");
     });
 
     test("preserves wheelchair spaces in normalized cart items", () => {

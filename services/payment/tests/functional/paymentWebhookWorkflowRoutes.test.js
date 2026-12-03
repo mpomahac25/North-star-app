@@ -22,7 +22,7 @@ describe("Payment webhook planning API", () => {
         const response = await request(createApp(undefined))
             .post("/internal/payments/webhooks/plan")
             .send({ event: {}, payment: {} })
-            .expect(502);
+            .expect(422);
         expect(response.body.error.code).toBe("INVALID_VERIFIED_EVENT");
     });
 });

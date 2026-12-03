@@ -1,46 +1,24 @@
 import express from "express";
 import {
-    createCheckoutSessionForBooking,
+    createCheckoutSessionForBookings,
+    normalizeCheckoutRequest,
     PaymentPreparationError,
     getCheckoutSessionStatus,
     PaymentStatusError
 } from "../services/paymentService.js";
-
-import {
-    resolveBookingCustomer,
-    BookingPersistenceError
-} from "../services/bookingService.js";
+import { resolveBookingCustomer, BookingPersistenceError } from "../services/bookingService.js";
 
 export function createPaymentRouter({
-    checkout = createCheckoutSessionForBooking,
+    checkout = createCheckoutSessionForBookings,
     statusLookup = getCheckoutSessionStatus,
     resolveCustomer = resolveBookingCustomer
 } = {}) {
     const router = express.Router();
-
     router.post("/api/payments/checkout-sessions", async (req, res) => {
-        const bookingId = req.body?.bookingId;
-
-        if (
-            !Number.isSafeInteger(bookingId) ||
-            bookingId < 1 ||
-            bookingId > 2147483647
-        ) {
-            return res.status(400).json({
-                error: {
-                    code: "INVALID_BOOKING_ID",
-                    message: "A valid booking ID is required."
-                }
-            });
-        }
-
         try {
+            const bookings = normalizeCheckoutRequest(req.body, req.get("x-booking-token") ?? null);
             const customer = await resolveCustomer(req);
-
-            const { reused, ...session } = await checkout(bookingId, {
-                customer,
-                guestToken: req.get("x-booking-token") ?? null
-            });
+            const { reused, ...session } = await checkout(bookings, { customer });
 
             return res.status(reused ? 200 : 201).json(session);
         } catch (error) {
@@ -48,12 +26,7 @@ export function createPaymentRouter({
                 error instanceof PaymentPreparationError ||
                 error instanceof BookingPersistenceError
             ) {
-                return res.status(error.status).json({
-                    error: {
-                        code: error.code,
-                        message: error.message
-                    }
-                });
+                return res.status(error.status).json({ error: { code: error.code, message: error.message } });
             }
 
             console.error("Could not create Checkout Session:", error);
@@ -66,40 +39,24 @@ export function createPaymentRouter({
             });
         }
     });
-
-    router.get(
-        "/api/payments/checkout-sessions/:sessionId/status",
-        async (req, res) => {
-            try {
-                const result = await statusLookup(
-                    req.params.sessionId
-                );
-
-                return res.json(result);
-            } catch (error) {
-                if (error instanceof PaymentStatusError) {
-                    return res.status(error.status).json({
-                        error: {
-                            code: error.code,
-                            message: error.message
-                        }
-                    });
-                }
-
-                console.error(
-                    "Could not retrieve payment status:",
-                    error
-                );
-
-                return res.status(503).json({
-                    error: {
-                        code: "PAYMENT_STATUS_UNAVAILABLE",
-                        message: "Payment status is temporarily unavailable."
-                    }
-                });
+    router.get("/api/payments/checkout-sessions/:sessionId/status", async (req, res) => {
+        try {
+            return res.json(await statusLookup(req.params.sessionId));
+        } catch (error) {
+            if (error instanceof PaymentStatusError) {
+                return res.status(error.status).json({ error: { code: error.code, message: error.message } });
             }
+
+            console.error("Could not retrieve payment status:", error);
+
+            return res.status(503).json({
+                error: {
+                    code: "PAYMENT_STATUS_UNAVAILABLE",
+                    message: "Payment status is temporarily unavailable."
+                }
+            });
         }
-    );
+    });
 
     return router;
 }

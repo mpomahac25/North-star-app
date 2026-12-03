@@ -67,26 +67,55 @@ describe("Booking lifecycle decisions", () => {
         expect(result.amountCents).toBe(1250);
     });
 
+    const checkoutBooking = { id: 123, userId: 12, email: "guest@example.com", currency: "eur", amountCents: 1250,
+        status: "held", holdExpiresAt: "2026-11-26T12:15:00.000Z" };
+    function checkout(bookings, options = {}) {
+        return planBookingCheckout({ bookings: bookings.map(booking => ({ booking, screeningStartTime: screening.startTime })),
+            customer: { id: 12 }, now, ...options });
+    }
+
     test("reuses active checkout without extending its deadline", () => {
-        const result = planBookingCheckout({
-            booking: {
-                status: "pending_payment",
-                bookingMode: "checkout",
-                checkoutAttemptId: "b37ed126-fd9a-430c-b9e1-0c82fc3a976e",
-                paymentExpiresAt: "2026-11-26T12:20:00.000Z"
-            }, screeningStartTime: screening.startTime, now
-        });
-        expect(result).toMatchObject({ action: "reuse", paymentExpiresAt: "2026-11-26T12:20:00.000Z" });
+        const checkoutAttemptId = "b37ed126-fd9a-430c-b9e1-0c82fc3a976e";
+        const result = checkout([{ ...checkoutBooking, status: "pending_payment", checkoutAttemptId,
+            paymentExpiresAt: "2026-11-26T12:20:00.000Z" }]);
+        expect(result).toMatchObject({ action: "reuse", bookings: [{ bookingId: 123, checkoutAttemptId }],
+            paymentExpiresAt: "2026-11-26T12:20:00.000Z" });
     });
 
-    test("prepares a fresh ten-minute payment window", () => {
-        const result = planBookingCheckout({
-            booking: { status: "held", holdExpiresAt: "2026-11-26T12:15:00.000Z" },
-            screeningStartTime: screening.startTime,
-            now
-        }, { createId: () => "b37ed126-fd9a-430c-b9e1-0c82fc3a976e" });
-        expect(result.action).toBe("start");
-        expect(result.paymentExpiresAt).toBe("2026-11-26T12:10:00.000Z");
+    test("prepares one shared ten-minute window and distinct attempt IDs for multiple bookings", () => {
+        const result = checkout([checkoutBooking, { ...checkoutBooking, id: 124, amountCents: 650 }]);
+        expect(result).toMatchObject({ action: "start", paymentExpiresAt: "2026-11-26T12:10:00.000Z", amountCents: 1900 });
+        expect(new Set(result.bookings.map(item => item.checkoutAttemptId)).size).toBe(2);
+    });
+
+    test("checks every booking owner, including the last item", () => {
+        expect(() => checkout([checkoutBooking, { ...checkoutBooking, id: 124, userId: 13 }]))
+            .toThrow(expect.objectContaining({ code: "BOOKING_ACCESS_DENIED", status: 403 }));
+    });
+
+    test("does not mix existing payment attempts with new bookings", () => {
+        expect(() => checkout([checkoutBooking, { ...checkoutBooking, id: 124, status: "pending_payment",
+            checkoutAttemptId: "b37ed126-fd9a-430c-b9e1-0c82fc3a976e", paymentExpiresAt: "2026-11-26T12:08:00.000Z" }]))
+            .toThrow(expect.objectContaining({ code: "ACTIVE_PAYMENT_EXISTS" }));
+    });
+
+    test("requires every guest token and rejects different contact emails", () => {
+        const token = "A".repeat(43), hash = createHash("sha256").update(token).digest("hex");
+        const guest = { ...checkoutBooking, userId: null, guestAccessTokenHash: hash };
+        const snapshot = booking => ({ booking, guestToken: token, screeningStartTime: screening.startTime });
+        expect(planBookingCheckout({ bookings: [snapshot(guest), snapshot({ ...guest, id: 124 })], now }).amountCents).toBe(2500);
+        expect(() => planBookingCheckout({ bookings: [snapshot(guest), { ...snapshot({ ...guest, id: 124 }), guestToken: "B".repeat(43) }], now }))
+            .toThrow(expect.objectContaining({ code: "BOOKING_ACCESS_DENIED" }));
+        expect(() => checkout([checkoutBooking, { ...checkoutBooking, id: 124, email: "different@example.com" }]))
+            .toThrow(expect.objectContaining({ code: "BOOKING_CUSTOMER_MISMATCH" }));
+    });
+
+    test("limits a new reservation payment to its earliest two-hour cutoff", () => {
+        const result = planBookingCheckout({ customer: { id: 12 }, now, bookings: [
+            { booking: checkoutBooking, screeningStartTime: screening.startTime },
+            { booking: { ...checkoutBooking, id: 124, status: "reserved", bookingMode: "pay_later" }, screeningStartTime: "2026-11-26T14:04:00Z" }
+        ] });
+        expect(result.paymentExpiresAt).toBe("2026-11-26T12:04:00.000Z");
     });
 
     test("prevents cancellation of paid bookings", () => {

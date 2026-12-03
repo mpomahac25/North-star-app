@@ -206,7 +206,7 @@ export async function updateBookingPaymentResult({
                 THEN COALESCE(released_at, NOW())
                 ELSE released_at
              END
-         WHERE order_id = $1`,
+         WHERE order_id = $1 AND released_at IS NULL`,
         [bookingId, status]
     );
 
@@ -238,6 +238,7 @@ export async function expireInactiveBookings({
                 AND o.payment_expires_at <= $1
                 AND NOT EXISTS (
                     SELECT 1 FROM payment_attempts p WHERE p.booking_id = o.id
+                        AND p.checkout_attempt_id = o.checkout_attempt_id
                 )
             )
             ORDER BY o.id

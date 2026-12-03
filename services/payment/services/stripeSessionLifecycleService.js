@@ -1,81 +1,27 @@
 import { createStripeClient } from "./stripeClient.js";
+import { normalizeStripeSession, StripeLifecycleError } from "./stripeSessionDetails.js";
+import { assertStripePaymentIdentity } from "./paymentWebhookWorkflow.js";
 
-export class StripeLifecycleError extends Error {
-    constructor(status, code, message) {
-        super(message);
-        this.status = status;
-        this.code = code;
-    }
-}
+export { StripeLifecycleError };
 
-function normalizeSession(session, expectedSessionId) {
-    if (
-        session?.object !== "checkout.session" ||
-        session.id !== expectedSessionId ||
-        session.livemode !== false ||
-        session.mode !== "payment" ||
-        !["open", "complete", "expired"].includes(session.status) ||
-        !["paid", "unpaid", "no_payment_required"].includes(
-            session.payment_status
-        ) ||
-        !Number.isSafeInteger(session.amount_total) ||
-        session.amount_total < 1 ||
-        session.currency !== "eur" ||
-        typeof session.metadata?.paymentId !== "string" ||
-        typeof session.metadata?.bookingId !== "string" ||
-        typeof session.metadata?.checkoutAttemptId !== "string"
-    ) {
-        throw new StripeLifecycleError(
-            502,
-            "INVALID_STRIPE_SESSION",
-            "Stripe returned unexpected Checkout Session information."
-        );
-    }
-
-    return {
-        stripeSessionId: session.id,
-        sessionStatus: session.status,
-        paymentStatus: session.payment_status,
-        stripePaymentIntentId:
-            typeof session.payment_intent === "string"
-                ? session.payment_intent
-                : session.payment_intent?.id ?? null,
-        amountCents: session.amount_total,
-        currency: session.currency,
-        bookingId: session.metadata.bookingId,
-        paymentId: session.metadata.paymentId,
-        checkoutAttemptId: session.metadata.checkoutAttemptId
-    };
-}
-
-export function createStripeSessionLifecycleService({
-    stripe
-} = {}) {
+export function createStripeSessionLifecycleService({ stripe } = {}) {
     let client = stripe;
 
     function getClient() {
         if (!client) {
             try {
-                client = createStripeClient(
-                    process.env.STRIPE_SECRET_KEY
-                );
+                client = createStripeClient(process.env.STRIPE_SECRET_KEY);
             } catch {
-                throw new StripeLifecycleError(
-                    503,
-                    "STRIPE_CONFIGURATION_ERROR",
-                    "Stripe is not configured."
-                );
+                throw new StripeLifecycleError(503, "STRIPE_CONFIGURATION_ERROR", "Stripe is not configured.");
             }
         }
 
         return client;
     }
 
-    async function retrieveSession(sessionId) {
+    async function retrieveSession(id) {
         try {
-            return await getClient().checkout.sessions.retrieve(
-                sessionId
-            );
+            return await getClient().checkout.sessions.retrieve(id);
         } catch {
             throw new StripeLifecycleError(
                 503,
@@ -86,7 +32,7 @@ export function createStripeSessionLifecycleService({
     }
 
     return {
-        async reconcileSession(sessionId) {
+        async reconcileSession(sessionId, payment = null) {
             if (
                 typeof sessionId !== "string" ||
                 !/^cs_test_[A-Za-z0-9_]+$/.test(sessionId) ||
@@ -100,13 +46,15 @@ export function createStripeSessionLifecycleService({
             }
 
             let session = await retrieveSession(sessionId);
+            let evidence = normalizeStripeSession(session, sessionId);
 
-            normalizeSession(session, sessionId);
+            if (payment) {
+                assertStripePaymentIdentity(evidence, payment);
+            }
 
             if (session.status === "open") {
                 try {
-                    session = await getClient()
-                        .checkout.sessions.expire(sessionId);
+                    session = await getClient().checkout.sessions.expire(sessionId);
                 } catch {
                     session = await retrieveSession(sessionId);
 
@@ -118,9 +66,15 @@ export function createStripeSessionLifecycleService({
                         );
                     }
                 }
+
+                evidence = normalizeStripeSession(session, sessionId);
+
+                if (payment) {
+                    assertStripePaymentIdentity(evidence, payment);
+                }
             }
 
-            return normalizeSession(session, sessionId);
+            return evidence;
         }
     };
 }

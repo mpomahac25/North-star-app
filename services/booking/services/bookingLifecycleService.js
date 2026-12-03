@@ -143,41 +143,71 @@ export function planBookingCreation({
     };
 }
 
-export function planBookingCheckout({ booking = {}, screeningStartTime, now = new Date().toISOString() } = {}, {
+// A checkout plan covers one or more locked bookings. Access, eligibility and
+// the shared payment window are decided here, not in a preliminary validator.
+export function planBookingCheckout({ bookings, customer = null, now = new Date().toISOString() } = {}, {
     createId = randomUUID
 } = {}) {
+    if (!Array.isArray(bookings) || !bookings.length || bookings.length > 20) {
+        fail(400, "INVALID_BOOKING_ID", "Provide one to twenty valid bookings.");
+    }
     const currentTime = timestamp(now);
-    const cutoff = timestamp(screeningStartTime) - RESERVATION_CUTOFF_MS;
-    if (
-        booking.bookingMode === "pay_later" &&
-        booking.status === "reserved" && currentTime >= cutoff
-    ) {
-        fail(409, "RESERVATION_DEADLINE_PASSED", "The reservation payment deadline has passed.");
+    const ids = new Set();
+    const pending = [];
+    let deadline = currentTime + PAYMENT_DURATION_MS;
+    let email;
+    let currency;
+    for (const entry of bookings) {
+        const { booking, screeningStartTime, guestToken = null } = entry ?? {};
+        if (!Number.isSafeInteger(booking?.id) || booking.id < 1 || ids.has(booking.id)) {
+            fail(400, "INVALID_BOOKING_ID", "The requested booking set is invalid.");
+        }
+        ids.add(booking.id);
+        assertBookingAccess(booking, { customer, guestToken });
+        if (typeof booking.email !== "string" || booking.email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(booking.email) ||
+            booking.currency !== "eur" || !Number.isSafeInteger(booking.amountCents) || booking.amountCents < 50) {
+            fail(409, "INVALID_BOOKING_DATA", "A booking has invalid payment details.");
+        }
+        if (email !== undefined && email.toLowerCase() !== booking.email.toLowerCase()) {
+            fail(409, "BOOKING_CUSTOMER_MISMATCH", "All bookings must belong to the same contact email.");
+        }
+        email ??= booking.email;
+        currency ??= booking.currency;
+        if (booking.status === "pending_payment") {
+            if (!booking.checkoutAttemptId || timestamp(booking.paymentExpiresAt) <= currentTime) {
+                fail(409, "PAYMENT_WINDOW_EXPIRED", "The payment window has expired.");
+            }
+            pending.push(booking);
+            continue;
+        }
+        if (booking.status === "paid") fail(409, "BOOKING_ALREADY_PAID", "A booking has already been paid.");
+        if (!["held", "reserved"].includes(booking.status)) fail(409, "BOOKING_NOT_AVAILABLE", "A booking is no longer available for Checkout.");
+        if (booking.checkoutAttemptId != null) fail(409, "BOOKING_NOT_AVAILABLE", "A booking already has a checkout attempt.");
+        if (booking.status === "held" && timestamp(booking.holdExpiresAt) <= currentTime) {
+            fail(409, "SELECTION_EXPIRED", "The seat selection hold has expired.");
+        }
+        const startsAt = timestamp(screeningStartTime);
+        const cutoff = booking.status === "reserved" ? startsAt - RESERVATION_CUTOFF_MS : startsAt;
+        if (cutoff <= currentTime) {
+            fail(409, booking.status === "reserved" ? "RESERVATION_DEADLINE_PASSED" : "SCREENING_STARTED",
+                "A booking payment deadline has passed.");
+        }
+        deadline = Math.min(deadline, cutoff);
     }
-    if (
-        booking.status === "pending_payment" &&
-        booking.checkoutAttemptId &&
-        timestamp(booking.paymentExpiresAt) > currentTime
-    ) {
-        return {
-            valid: true,
-            action: "reuse",
-            checkoutAttemptId: booking.checkoutAttemptId,
-            paymentExpiresAt: new Date(booking.paymentExpiresAt).toISOString()
-        };
+    const action = pending.length ? "reuse" : "start";
+    if (pending.length) {
+        deadline = timestamp(pending[0].paymentExpiresAt);
+        if (pending.length !== bookings.length || pending.some(booking => timestamp(booking.paymentExpiresAt) !== deadline)) {
+            fail(409, "ACTIVE_PAYMENT_EXISTS", "One or more bookings already belong to a different checkout attempt.");
+        }
     }
-    if (
-        !["held", "reserved"].includes(booking.status) ||
-        (booking.status === "held" && timestamp(booking.holdExpiresAt) <= currentTime)
-    ) {
-        fail(409, "BOOKING_NOT_AVAILABLE", "The booking is no longer available for Checkout.");
-    }
-    return {
-        valid: true,
-        action: "start",
-        checkoutAttemptId: createId(),
-        paymentExpiresAt: new Date(currentTime + PAYMENT_DURATION_MS).toISOString()
-    };
+    const items = bookings.map(({ booking }) => ({ bookingId: booking.id,
+        checkoutAttemptId: action === "reuse" ? booking.checkoutAttemptId : createId(),
+        amountCents: booking.amountCents }));
+    const amountCents = items.reduce((total, item) => total + item.amountCents, 0);
+    if (!Number.isSafeInteger(amountCents) || amountCents > 99999999) fail(409, "INVALID_BOOKING_AMOUNT", "The combined amount is too large.");
+    return { valid: true, action, bookings: items, email, currency, amountCents,
+        paymentExpiresAt: new Date(deadline).toISOString() };
 }
 
 export function validateBookingCancellation({ booking = {}, customer = null, guestToken = null } = {}) {

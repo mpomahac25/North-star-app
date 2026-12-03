@@ -215,58 +215,52 @@ export async function createHeldBookingBatch({
     });
 }
 
-export async function preparePersistedBookingCheckout(bookingId, {
-    transaction = withBookingTransaction,
-    findBooking = findBookingById,
-    lockBooking = findBookingByIdForUpdate,
-    lockScreening = findScreeningForBookingForUpdate,
-    expireHolds = expireHeldBookingsForScreening,
-    startCheckout = startBookingCheckout,
-    plan = planBookingCheckout,
-    now = Date.now
+export async function preparePersistedBookingCheckout(requests, {
+    customer = null, transaction = withBookingTransaction,
+    findBooking = findBookingById, lockBooking = findBookingByIdForUpdate,
+    lockScreening = findScreeningForBookingForUpdate, startCheckout = startBookingCheckout,
+    plan = planBookingCheckout, now = Date.now, request = fetch,
+    bookingUrl = process.env.BOOKING_URL || "http://localhost:3002"
 } = {}) {
-    if (!Number.isSafeInteger(bookingId) || bookingId < 1 || bookingId > 2147483647) {
-        throw new BookingPersistenceError(400, "INVALID_BOOKING_ID", "A valid booking ID is required.");
+    if (!Array.isArray(requests) || !requests.length || requests.length > 20 ||
+        requests.some(item => !Number.isSafeInteger(item?.bookingId) || item.bookingId < 1 || item.bookingId > 2147483647) ||
+        new Set(requests.map(item => item.bookingId)).size !== requests.length) {
+        throw new BookingPersistenceError(400, "INVALID_BOOKING_ID", "Provide one to twenty distinct valid booking IDs.");
     }
-    const currentTime = new Date(now());
-    const existing = await findBooking(bookingId);
-    if (!existing) {
-        throw new BookingPersistenceError(404, "BOOKING_NOT_FOUND", "The booking was not found.");
-    }
-
+    const ordered = [...requests].sort((a, b) => a.bookingId - b.bookingId);
     return transaction(async client => {
-        const screening = await lockScreening(existing.screeningId, client);
-        if (!screening) {
-            throw new BookingPersistenceError(404, "SCREENING_NOT_FOUND", "The screening was not found.");
+        const existing = new Map();
+        for (const item of ordered) {
+            const booking = await findBooking(item.bookingId, client);
+            if (!booking) throw new BookingPersistenceError(404, "BOOKING_NOT_FOUND", "A booking was not found.");
+            existing.set(item.bookingId, booking);
         }
-        await expireHolds(existing.screeningId, currentTime, client);
-        const booking = await lockBooking(bookingId, client);
-        if (!booking) {
-            throw new BookingPersistenceError(404, "BOOKING_NOT_FOUND", "The booking was not found.");
+        const screenings = new Map();
+        const ids = [...new Set([...existing.values()].map(booking => booking.screeningId))].sort((a, b) => a - b);
+        for (const screeningId of ids) {
+            const screening = await lockScreening(screeningId, client);
+            if (!screening) throw new BookingPersistenceError(404, "SCREENING_NOT_FOUND", "A screening was not found.");
+            screenings.set(screeningId, screening);
         }
-        const decision = await plan({
-            booking,
-            screeningStartTime: screening.startTime,
-            now: currentTime.toISOString()
-        });
+        const bookings = [];
+        for (const item of ordered) {
+            const booking = await lockBooking(item.bookingId, client);
+            if (!booking || booking.screeningId !== existing.get(item.bookingId).screeningId) {
+                throw new BookingPersistenceError(409, "BOOKING_STATE_CHANGED", "A booking changed during Checkout preparation.");
+            }
+            bookings.push({ booking, guestToken: item.guestToken ?? null,
+                screeningStartTime: screenings.get(booking.screeningId).startTime });
+        }
+        const decision = await plan({ bookings, customer, now: new Date(now()).toISOString() }, { request, bookingUrl });
         if (decision.action === "start") {
-            const updated = await startCheckout({
-                bookingId,
-                checkoutAttemptId: decision.checkoutAttemptId,
-                paymentExpiresAt: new Date(decision.paymentExpiresAt)
-            }, client);
-            if (!updated) {
-                throw new BookingPersistenceError(409, "BOOKING_STATE_CHANGED", "The booking state changed during Checkout preparation.");
+            for (const item of decision.bookings) {
+                if (!await startCheckout({ bookingId: item.bookingId, checkoutAttemptId: item.checkoutAttemptId,
+                    paymentExpiresAt: new Date(decision.paymentExpiresAt) }, client)) {
+                    throw new BookingPersistenceError(409, "BOOKING_STATE_CHANGED", "A booking changed during Checkout preparation.");
+                }
             }
         }
-        return {
-            bookingId,
-            checkoutAttemptId: decision.checkoutAttemptId,
-            email: booking.email,
-            amountCents: booking.amountCents,
-            currency: booking.currency,
-            paymentExpiresAt: decision.paymentExpiresAt
-        };
+        return decision;
     });
 }
 
@@ -399,61 +393,23 @@ export async function changeBookingSeats(bookingId, selectedSeats, { customer = 
 }
 
 export async function synchronizeBookingPayment({ bookingId, checkoutAttemptId, status }, {
-    findBooking = findBookingById,
-    lockBooking = findBookingByIdForUpdate,
-    transaction = withBookingTransaction,
-    update = updateBookingPaymentResult,
-    validate = validateBookingPaymentResult,
-    request = fetch,
-    bookingUrl = process.env.BOOKING_URL || "http://localhost:3002"
+    lockBooking = findBookingByIdForUpdate, transaction = withBookingTransaction,
+    update = updateBookingPaymentResult, validate = validateBookingPaymentResult,
+    request = fetch, bookingUrl = process.env.BOOKING_URL || "http://localhost:3002"
 } = {}) {
     if (!Number.isSafeInteger(bookingId) || bookingId < 1 || bookingId > 2147483647 ||
         typeof checkoutAttemptId !== "string" || !["paid", "failed", "expired"].includes(status)) {
         throw new Error("Invalid booking synchronization details.");
     }
-
-    const existing = await findBooking(bookingId);
-
-    if (!existing) {
-        throw new Error("The booking was not found.");
-    }
-
-    if (existing.checkoutAttemptId !== checkoutAttemptId) {
-        throw new Error("The checkout attempt does not match the booking.");
-    }
-
-    await validate({ currentStatus: existing.status, status }, { request, bookingUrl });
-
     return transaction(async client => {
         const booking = await lockBooking(bookingId, client);
-
-        if (!booking) {
-            throw new Error("The booking was not found.");
-        }
-
-        if (booking.checkoutAttemptId !== checkoutAttemptId) {
-            throw new Error("The checkout attempt does not match the booking.");
-        }
-
-        if (booking.status === status) {
-            return { bookingId, status };
-        }
-
-        if (booking.status !== "pending_payment") {
-            throw new Error("The booking cannot transition to the requested status.");
-        }
-
-        const updated = await update({
-            bookingId,
-            checkoutAttemptId,
-            expectedStatus: "pending_payment",
-            status
-        }, client);
-
-        if (!updated) {
+        if (!booking) throw new Error("The booking was not found.");
+        if (booking.checkoutAttemptId !== checkoutAttemptId) throw new Error("The checkout attempt does not match the booking.");
+        await validate({ currentStatus: booking.status, status }, { request, bookingUrl });
+        if (booking.status === status) return { bookingId, status };
+        if (!await update({ bookingId, checkoutAttemptId, expectedStatus: booking.status, status }, client)) {
             throw new Error("The booking state changed during payment synchronization.");
         }
-
         return { bookingId, status };
     });
 }

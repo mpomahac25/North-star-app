@@ -1,4 +1,8 @@
 import { randomUUID } from "node:crypto";
+import { preparePaymentAttempt, synchronizePendingBookingPayment } from "../../services/paymentService.js";
+import { stageVerifiedStripeEvent, getCheckoutSessionStatus } from "../../services/paymentPersistenceService.js";
+import { validatePaymentTransition } from "../../../services/booking/services/bookingRules.js";
+import { synchronizeBookingPayment } from "../../services/bookingPersistenceService.js";
 import { planBookingCreation, planBookingCheckout } from "../../../services/booking/services/bookingLifecycleService.js";
 import bookingApp from "../../../services/booking/app.js";
 import { planBookingCreation as planCreationOverHttp, planBookingSeatChange as planSeatChangeOverHttp } from "../../services/bookingRulesClient.js";
@@ -7,7 +11,9 @@ import pg from "pg";
 import { afterAll, beforeAll, describe, expect, test } from "@jest/globals";
 
 import { findBookingById, listBookingSeats, listOccupiedSeatsForScreening } from "../../dao/booking/bookingReadDao.js";
-import { findPaymentById } from "../../dao/payment/paymentReadDao.js";
+import { findPaymentById, findPaymentByStripeSessionId, findPendingBookingPaymentSync,
+    listPendingBookingPaymentSync } from "../../dao/payment/paymentReadDao.js";
+import { storeCheckoutSession, markBookingPaymentSynced, finalizeSyncedWebhookEvents } from "../../dao/payment/paymentWriteDao.js";
 
 import {
     withBookingTransaction,
@@ -18,12 +24,14 @@ import {
 } from "../../dao/booking/bookingWriteDao.js";
 
 import {
-    createHeldBooking, changeBookingSeats,
+    createHeldBooking,
+    createHeldBookingBatch,
+    changeBookingSeats,
     preparePersistedBookingCheckout
 } from "../../services/bookingPersistenceService.js";
 
 import {
-    createPaymentAttempt,
+    createPaymentGroup,
     updatePaymentStatus
 } from "../../dao/payment/paymentWriteDao.js";
 
@@ -91,13 +99,13 @@ function createBooking(screeningId, email, seats = [{ row: 3, number: 25 }], now
     });
 }
 
-function prepareCheckout(bookingId, now) {
-    return preparePersistedBookingCheckout(bookingId, {
-        transaction,
-        findBooking: id => findBookingById(id, databasePool),
-        plan: details => planBookingCheckout(details),
-        now: () => now
+async function prepareCheckout(booking, now) {
+    const stored = await findBookingById(booking.bookingId, databasePool);
+    const result = await preparePersistedBookingCheckout([{ bookingId: booking.bookingId, guestToken: booking.bookingAccessToken }], {
+        transaction, customer: stored.userId == null ? null : { id: stored.userId },
+        plan: details => planBookingCheckout(details), now: () => now
     });
+    return { ...result.bookings[0], paymentExpiresAt: result.paymentExpiresAt, currency: result.currency, email: result.email };
 }
 
 
@@ -120,12 +128,14 @@ describe("Persistent booking lifecycle with PostgreSQL", () => {
         for (const migrationName of [
             "V001__initial_schema.sql",
             "V002__payment.sql",
+            "V009__payment_booking_sync.sql",
             "V010__booking_persistence.sql",
             "V011__wheelchair_spaces.sql",
             "V012__ticket_pricing.sql",
             "V013__unpaid_reservations.sql",
             "V014__guest_booking_access.sql",
-            "V015__reservation_seat_changes.sql"
+            "V015__reservation_seat_changes.sql",
+            "V017__payment_checkout_groups.sql"
         ]) {
             const sql = await readFile(
                 new URL(`../../../db/migrations/${migrationName}`, import.meta.url),
@@ -264,7 +274,7 @@ describe("Persistent booking lifecycle with PostgreSQL", () => {
         );
 
         const checkoutTime = selectionTime + 13 * 60 * 1000;
-        const checkout = await prepareCheckout(booking.bookingId, checkoutTime);
+        const checkout = await prepareCheckout(booking, checkoutTime);
 
         expect(Date.parse(checkout.paymentExpiresAt)).toBe(
             checkoutTime + 10 * 60 * 1000
@@ -286,7 +296,7 @@ describe("Persistent booking lifecycle with PostgreSQL", () => {
             [{ row: 3, number: 25 }],
             selectionTime
         );
-        const checkout = await prepareCheckout(booking.bookingId, selectionTime);
+        const checkout = await prepareCheckout(booking, selectionTime);
 
         const changed = await transaction(client => updateBookingPaymentResult({
             bookingId: booking.bookingId,
@@ -314,7 +324,7 @@ describe("Persistent booking lifecycle with PostgreSQL", () => {
             [{ row: 3, number: 25 }],
             selectionTime
         );
-        const checkout = await prepareCheckout(booking.bookingId, selectionTime);
+        const checkout = await prepareCheckout(booking, selectionTime);
         const expiration = await expireInactiveBookings({
             now: new Date(Date.parse(checkout.paymentExpiresAt) + 60 * 1000)
         }, databasePool);
@@ -527,7 +537,7 @@ describe("Persistent booking lifecycle with PostgreSQL", () => {
                 transaction,
                 plan: details => planCreationOverHttp(details, { bookingUrl })
             });
-            const checkout = await prepareCheckout(order.bookingId, Date.now());
+            const checkout = await prepareCheckout(order, Date.now());
             expect(await transaction(client => updateBookingPaymentResult({
                 bookingId: order.bookingId,
                 checkoutAttemptId: checkout.checkoutAttemptId,
@@ -559,59 +569,27 @@ describe("Persistent booking lifecycle with PostgreSQL", () => {
     });
 
     test.each(["paid", "expired", "failed"])(
-        "persists a payment attempt and transitions it to %s",
+        "persists a singleton payment group and transitions it to %s",
         async (status) => {
             const screeningId = await seedScreening();
-
-            const booking = await createBooking(
-                screeningId,
-                `${randomUUID()}@example.test`
-            );
-
-            const checkout = await prepareCheckout(
-                booking.bookingId,
-                Date.now()
-            );
-
-            const paymentId = await createPaymentAttempt({
-                bookingId: booking.bookingId,
-                checkoutAttemptId: checkout.checkoutAttemptId,
-                amountCents: checkout.amountCents,
-                currency: checkout.currency,
-                expiresAt: checkout.paymentExpiresAt
-            }, databasePool);
-
-            expect(paymentId).not.toBeNull();
-
-            const payment = await findPaymentById(
-                paymentId,
-                databasePool
-            );
-
-            expect(payment).toMatchObject({
-                id: paymentId,
-                bookingId: booking.bookingId,
-                checkoutAttemptId: checkout.checkoutAttemptId,
-                amountCents: checkout.amountCents,
-                currency: "eur",
-                status: "creating"
-            });
-
-            const updated = await updatePaymentStatus({
-                paymentId,
-                expectedStatus: "creating",
-                status
-            }, databasePool);
-
-            expect(updated).toBe(true);
-
-            const updatedPayment = await findPaymentById(
-                paymentId,
-                databasePool
-            );
-
+            const booking = await createBooking(screeningId, `${randomUUID()}@example.test`);
+            const checkout = await prepareCheckout(booking, Date.now());
+            const id = randomUUID();
+            const paymentId = await transaction(client => createPaymentGroup({ id,
+                bookings: [{ bookingId: booking.bookingId, checkoutAttemptId: checkout.checkoutAttemptId, amountCents: checkout.amountCents }],
+                amountCents: checkout.amountCents, currency: checkout.currency, expiresAt: checkout.paymentExpiresAt,
+                stripeRequest: { metadata: { paymentGroupId: id } }
+            }, client));
+            expect(paymentId).toBe(id);
+            expect(await findPaymentById(id, databasePool)).toMatchObject({ id,
+                bookings: [{ bookingId: booking.bookingId, checkoutAttemptId: checkout.checkoutAttemptId, amountCents: checkout.amountCents }],
+                amountCents: checkout.amountCents, currency: "eur", status: "creating" });
+            expect(await updatePaymentStatus({ paymentGroupId: id, expectedStatus: "creating", status }, databasePool)).toBe(true);
+            const updatedPayment = await findPaymentById(id, databasePool);
             expect(updatedPayment.status).toBe(status);
             expect(updatedPayment.completedAt).toBeInstanceOf(Date);
+            const allocations = await databasePool.query("SELECT status FROM payment_attempts WHERE group_id = $1", [id]);
+            expect(allocations.rows).toEqual([{ status }]);
         });
 
     test("creates multiple bookings with authoritative prices and a common hold deadline", async () => {
@@ -784,5 +762,75 @@ describe("Persistent booking lifecycle with PostgreSQL", () => {
         });
 
         expect(result.amountCents).toBe(1875);
+    });
+
+    function paymentOptions(overrides = {}) {
+        return {
+            transaction,
+            prepare: (requests, options) => preparePersistedBookingCheckout(requests, {
+                ...options, plan: planBookingCheckout
+            }),
+            // HTTP integration tests exercise the actual payment planner. Here
+            // inject its instruction to test PostgreSQL's transaction boundary.
+            plan: async (details, attempts) => attempts.length
+                ? { action: "reuse", paymentGroupId: attempts[0].id }
+                : { action: "create", stripeRequest: { metadata: { paymentGroupId: details.proposedPaymentGroupId } } },
+            ...overrides
+        };
+    }
+
+    async function createPair() {
+        const email = `${randomUUID()}@example.test`;
+        const first = await createBooking(await seedScreening(), email);
+        const second = await createBooking(await seedScreening(), email);
+        return [first, second].map(booking => ({ bookingId: booking.bookingId, guestToken: booking.bookingAccessToken }));
+    }
+
+    test("concurrent requests persist one payment group and two allocations, then synchronize every booking", async () => {
+        const requests = await createPair();
+        const [first, repeated] = await Promise.all([
+            preparePaymentAttempt(requests, paymentOptions()),
+            preparePaymentAttempt([...requests].reverse(), paymentOptions())
+        ]);
+        const group = first.payment;
+        expect(repeated.payment.id).toBe(group.id);
+        expect(group.bookings).toHaveLength(2);
+        expect(group.amountCents).toBe(2500);
+        const sessionId = `cs_test_${randomUUID().replaceAll("-", "")}`;
+        expect(await storeCheckoutSession(group.id, sessionId, "https://checkout.stripe.com/example", databasePool)).toBe(true);
+        const event = { paymentGroupId: group.id, eventId: `evt_${randomUUID()}`, eventType: "checkout.session.completed",
+            stripeSessionId: sessionId, stripePaymentIntentId: `pi_${randomUUID()}` };
+        const stageOptions = { transaction, plan: async () => ({ outcome: "paid", shouldUpdate: true, needsBookingUpdate: true,
+            stripePaymentIntentId: event.stripePaymentIntentId }) };
+        const staged = await stageVerifiedStripeEvent(event, stageOptions);
+        expect(staged.bookingUpdates).toHaveLength(2);
+        const status = () => getCheckoutSessionStatus(sessionId, { findPayment: id => findPaymentByStripeSessionId(id, databasePool) });
+        expect(await status()).toMatchObject({ status: "paid", bookingConfirmed: false });
+        const sync = entry => synchronizePendingBookingPayment(entry, {
+            findPending: id => findPendingBookingPaymentSync(id, databasePool),
+            synchronize: item => synchronizeBookingPayment(item, { transaction, validate: validatePaymentTransition }),
+            markSynced: (id, value) => markBookingPaymentSynced(id, value, databasePool)
+        });
+        await sync(staged.bookingUpdates[0]);
+        expect(await status()).toMatchObject({ status: "paid", bookingConfirmed: false });
+        expect(await finalizeSyncedWebhookEvents(databasePool)).toBe(0);
+        await sync(staged.bookingUpdates[1]);
+        expect(await status()).toMatchObject({ status: "paid", bookingConfirmed: true });
+        expect(await finalizeSyncedWebhookEvents(databasePool)).toBe(1);
+        expect((await listPendingBookingPaymentSync(100, databasePool)).filter(entry =>
+            staged.bookingUpdates.some(item => item.paymentId === entry.paymentId))).toEqual([]);
+        expect(await stageVerifiedStripeEvent(event, stageOptions)).toMatchObject({ alreadyProcessed: true });
+        for (const item of requests) expect((await findBookingById(item.bookingId, databasePool)).status).toBe("paid");
+    });
+
+    test("rolls back both prepared bookings and allocations if group persistence fails", async () => {
+        const requests = await createPair();
+        await expect(preparePaymentAttempt(requests, paymentOptions({ createGroup: async (group, client) => {
+            await createPaymentGroup(group, client);
+            throw new Error("Injected group persistence failure");
+        } }))).rejects.toThrow("Injected group persistence failure");
+        for (const item of requests) expect((await findBookingById(item.bookingId, databasePool)).status).toBe("held");
+        const result = await databasePool.query("SELECT id FROM payment_attempts WHERE booking_id = ANY($1::integer[])", [requests.map(item => item.bookingId)]);
+        expect(result.rows).toHaveLength(0);
     });
 });

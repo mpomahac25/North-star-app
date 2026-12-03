@@ -1,84 +1,68 @@
 import { jest } from "@jest/globals";
-
-import {
-    getCheckoutSessionStatus
-} from "../../services/paymentService.js";
-
-const SESSION_ID = "cs_test_123";
+import { getCheckoutSessionStatus } from "../../services/paymentService.js";
+import { GROUP_ID, SESSION, group } from "../../../services/payment/tests/helpers/checkoutFixtures.js";
 
 describe("Payment status service", () => {
-    test("returns confirmed payment status", async () => {
-        const findPayment = jest.fn(async () => ({
-            id: "8f3b3e0b-8a1d-4b82-9fd6-2ef79a809a50",
-            bookingId: 123,
-            stripeSessionId: SESSION_ID,
+    test("returns payment received separately from all bookings confirmed", async () => {
+        const payment = group({
             status: "paid",
-            expiresAt: new Date("2026-11-26T10:10:00Z"),
-            completedAt: new Date("2026-11-26T10:04:00Z")
-        }));
-
-        const result = await getCheckoutSessionStatus(
-            SESSION_ID,
-            { findPayment }
-        );
+            stripeSessionId: SESSION.stripeSessionId,
+            completedAt: "2026-11-26T10:04:00Z"
+        });
+        const findPayment = jest.fn(async () => payment);
+        const result = await getCheckoutSessionStatus(SESSION.stripeSessionId, { findPayment });
 
         expect(result).toMatchObject({
-            bookingId: 123,
-            stripeSessionId: SESSION_ID,
+            paymentGroupId: GROUP_ID,
             status: "paid",
+            bookingConfirmed: false,
+            bookings: [{ bookingId: 123, amountCents: 1250 }, { bookingId: 124, amountCents: 650 }],
             paidAt: "2026-11-26T10:04:00.000Z"
         });
+        expect(findPayment).toHaveBeenCalledWith(SESSION.stripeSessionId);
+        payment.bookings[0].synchronized = true;
 
-        expect(findPayment).toHaveBeenCalledWith(
-            SESSION_ID
-        );
-    });
-
-    test("does not report a completion time while pending", async () => {
-        const result = await getCheckoutSessionStatus(
-            SESSION_ID,
-            {
-                findPayment: async () => ({
-                    id: "8f3b3e0b-8a1d-4b82-9fd6-2ef79a809a50",
-                    bookingId: 123,
-                    stripeSessionId: SESSION_ID,
-                    status: "pending_payment",
-                    expiresAt: new Date("2026-11-26T10:10:00Z"),
-                    completedAt: null
-                })
-            }
-        );
-
-        expect(result.status).toBe("pending_payment");
-        expect(result.paidAt).toBeNull();
-    });
-
-    test("rejects unknown Checkout Sessions", async () => {
-        await expect(
-            getCheckoutSessionStatus(
-                SESSION_ID,
-                {
-                    findPayment: async () => null
-                }
-            )
-        ).rejects.toMatchObject({
-            status: 404,
-            code: "PAYMENT_NOT_FOUND"
-        });
-    });
-
-    test("rejects malformed Checkout Session IDs", async () => {
-        const findPayment = jest.fn();
-
-        await expect(
-            getCheckoutSessionStatus(
-                "invalid",
+        expect(
+            (await getCheckoutSessionStatus(
+                SESSION.stripeSessionId,
                 { findPayment }
-            )
-        ).rejects.toMatchObject({
-            status: 400,
-            code: "INVALID_SESSION_ID"
+            )).bookingConfirmed
+        ).toBe(false);
+        payment.bookings[1].synchronized = true;
+
+        expect(
+            (await getCheckoutSessionStatus(
+                SESSION.stripeSessionId,
+                { findPayment }
+            )).bookingConfirmed
+        ).toBe(true);
+        expect(result.bookings[0].checkoutAttemptId).toBeUndefined();
+    });
+
+    test("does not report completion while pending", async () => {
+        const result = await getCheckoutSessionStatus(SESSION.stripeSessionId, {
+            findPayment: async () => group({ status: "pending_payment" })
         });
+
+        expect(result).toMatchObject({
+            status: "pending_payment",
+            bookingConfirmed: false,
+            paidAt: null
+        });
+    });
+
+    test("rejects unknown sessions", async () => {
+        await expect(
+            getCheckoutSessionStatus(
+                SESSION.stripeSessionId,
+                { findPayment: async () => null }
+            )
+        ).rejects.toMatchObject({ status: 404, code: "PAYMENT_NOT_FOUND" });
+    });
+
+    test("rejects malformed session IDs", async () => {
+        const findPayment = jest.fn();
+        await expect(getCheckoutSessionStatus("invalid", { findPayment })).rejects.toMatchObject({ status: 400 });
 
         expect(findPayment).not.toHaveBeenCalled();
     });

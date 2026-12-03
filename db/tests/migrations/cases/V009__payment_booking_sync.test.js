@@ -29,12 +29,15 @@ describe.each(schemas)("V008 booking-payment synchronization in %s", schema => {
 
     async function insertPayment(status = "paid") {
         const paymentId = randomUUID();
+        const expiresAt = new Date(Date.now() + 600000);
+        await client.query(`INSERT INTO ${schema}.payment_checkout_groups
+            (id, amount_cents, currency, status, expires_at) VALUES ($1, 1250, 'eur', $2, $3)`, [paymentId, status, expiresAt]);
         await client.query(
             `INSERT INTO ${schema}.payment_attempts (
-                id, booking_id, checkout_attempt_id,
+                id, group_id, booking_id, checkout_attempt_id,
                 amount_cents, currency, status, expires_at
-             ) VALUES ($1, $2, $3, 1250, 'eur', $4, NOW() + INTERVAL '10 minutes')`,
-            [paymentId, 900100, randomUUID(), status]
+             ) VALUES ($1, $1, $2, $3, 1250, 'eur', $4, $5)`,
+            [paymentId, 900100, randomUUID(), status, expiresAt]
         );
         return paymentId;
     }

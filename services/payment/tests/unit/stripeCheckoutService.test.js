@@ -1,169 +1,147 @@
-import { jest } from '@jest/globals';
-import { createStripeCheckoutService } from '../../services/stripeCheckoutService.js';
-
-const NOW = Date.parse('2026-11-20T12:00:00Z');
-
-const PAYMENT_DETAILS = {
-    bookingId: 123,
-    paymentId: '8f3b3e0b-8a1d-4b82-9fd6-2ef79a809a50',
-    checkoutAttemptId: 'b37ed126-fd9a-430c-b9e1-0c82fc3a976e',
-    email: 'guest@example.com',
-    amountCents: 2500,
-    currency: 'eur',
-    paymentExpiresAt: '2026-11-20T12:10:00.000Z'
-};
+import { jest } from "@jest/globals";
+import {
+    buildStripeCheckoutRequest,
+    createStripeCheckoutService
+} from "../../services/stripeCheckoutService.js";
+import {
+    DETAILS,
+    GROUP_ID,
+    URLS,
+    SESSION,
+    group
+} from "../helpers/checkoutFixtures.js";
 
 function setup() {
     const stripe = {
         checkout: {
             sessions: {
                 create: jest.fn(async () => ({
-                    id: 'cs_test_123',
-                    url: 'https://checkout.stripe.com/example'
+                    id: SESSION.stripeSessionId,
+                    url: SESSION.checkoutUrl
                 }))
             }
         }
     };
 
-    const service = createStripeCheckoutService({
+    return {
         stripe,
-        now: () => NOW,
-        successUrl: 'http://localhost:3000/cart?session_id={CHECKOUT_SESSION_ID}',
-        cancelUrl: 'http://localhost:3000/cart?checkout=cancelled'
-    });
-
-    return { stripe, service };
+        service: createStripeCheckoutService({ stripe }),
+        payment: group({
+            stripeRequest: buildStripeCheckoutRequest(DETAILS, URLS)
+        })
+    };
 }
 
-describe('Stripe Checkout service', () => {
-    test('creates a hosted card payment session', async () => {
-        const { stripe, service } = setup();
+describe("Stripe Checkout group requests", () => {
+    test("creates one card payment with separate line items for both bookings", async () => {
+        const {
+            stripe,
+            service,
+            payment
+        } = setup();
 
-        const result = await service.createCheckoutSession(PAYMENT_DETAILS);
+        expect(await service.createCheckoutSession(payment)).toEqual(SESSION);
+        const [params, options] = stripe.checkout.sessions.create.mock.calls[0];
 
-        expect(result).toEqual({
-            bookingId: 123,
-            paymentId: PAYMENT_DETAILS.paymentId,
-            checkoutAttemptId: PAYMENT_DETAILS.checkoutAttemptId,
-            stripeSessionId: 'cs_test_123',
-            checkoutUrl: 'https://checkout.stripe.com/example'
+        expect(params).toMatchObject({
+            mode: "payment",
+            allowed_payment_method_types: ["card"],
+            customer_email: DETAILS.email,
+            client_reference_id: GROUP_ID,
+            metadata: { paymentGroupId: GROUP_ID }
         });
-
-        const [params, options] =
-            stripe.checkout.sessions.create.mock.calls[0];
-
-        expect(params.mode).toBe('payment');
-        expect(params.allowed_payment_method_types).toEqual(['card']);
-        expect(params.customer_email).toBe('guest@example.com');
-        expect(params.client_reference_id).toBe('123');
-
-        expect(params.line_items[0].price_data).toMatchObject({
-            currency: 'eur',
-            unit_amount: 2500
-        });
-
-        expect(params.metadata).toEqual({
-            bookingId: '123',
-            paymentId: PAYMENT_DETAILS.paymentId,
-            checkoutAttemptId: PAYMENT_DETAILS.checkoutAttemptId
-        });
-
-        expect(options.idempotencyKey).toBe(
-            `rio-payment-${PAYMENT_DETAILS.paymentId}`
-        );
-
+        expect(params.line_items.map(line => line.price_data.unit_amount)).toEqual([1250, 650]);
+        expect(params.line_items.every(line => line.quantity === 1)).toBe(true);
+        expect(params.payment_method_types).toBeUndefined();
         expect(params.expires_at).toBeUndefined();
+        expect(options.idempotencyKey).toBe(`rio-payment-${GROUP_ID}`);
     });
 
-    test('uses the same idempotency key on repeated requests', async () => {
-        const { stripe, service } = setup();
+    test("recovery reuses exactly the persisted payload and idempotency key", async () => {
+        const {
+            stripe,
+            service,
+            payment
+        } = setup();
 
-        await service.createCheckoutSession(PAYMENT_DETAILS);
-        await service.createCheckoutSession(PAYMENT_DETAILS);
+        await service.createCheckoutSession(payment);
+        await service.createCheckoutSession(JSON.parse(JSON.stringify(payment)));
 
-        const calls = stripe.checkout.sessions.create.mock.calls;
-
-        expect(calls).toHaveLength(2);
-        expect(calls[0][0]).toEqual(calls[1][0]);
-        expect(calls[0][1]).toEqual(calls[1][1]);
+        expect(stripe.checkout.sessions.create.mock.calls[0]).toEqual(stripe.checkout.sessions.create.mock.calls[1]);
     });
 
     test.each([
-        [{ bookingId: -1 }, 'INVALID_BOOKING_ID', 400],
-        [{ paymentId: 'invalid' }, 'INVALID_PAYMENT_ID', 400],
-        [{ checkoutAttemptId: 'invalid' }, 'INVALID_CHECKOUT_ATTEMPT_ID', 400],
-        [{ email: 'invalid' }, 'INVALID_EMAIL', 400],
-        [{ amountCents: -1 }, 'INVALID_AMOUNT', 400],
-        [{ currency: 'usd' }, 'INVALID_CURRENCY', 400],
-        [{
-            paymentExpiresAt: '2026-11-20T12:00:00Z'
-        }, 'PAYMENT_WINDOW_EXPIRED', 409],
-        [{
-            paymentExpiresAt: '2026-11-20T12:11:00Z'
-        }, 'INVALID_PAYMENT_DEADLINE', 400]
-    ])('rejects invalid payment details (%p)', async (changes, code, status) => {
-        const { stripe, service } = setup();
+        { id: "invalid" },
+        { amountCents: 123 },
+        { currency: "usd" },
+        { bookings: [] },
+        { stripeRequest: null }
+    ])
+        ("rejects inconsistent stored data (%p)", async changes => {
+            const {
+                stripe,
+                service,
+                payment
+            } = setup();
 
-        await expect(
-            service.createCheckoutSession({
-                ...PAYMENT_DETAILS,
-                ...changes
-            })
-        ).rejects.toMatchObject({
-            code,
-            status
+            await expect(
+                service.createCheckoutSession({ ...payment, ...changes })
+            ).rejects.toMatchObject({ code: "INVALID_STRIPE_REQUEST" });
+
+            expect(stripe.checkout.sessions.create).not.toHaveBeenCalled();
         });
 
-        expect(stripe.checkout.sessions.create)
-            .not.toHaveBeenCalled();
-    });
-
-    test('reports Stripe API failures', async () => {
-        const { stripe, service } = setup();
-
-        stripe.checkout.sessions.create.mockRejectedValue(
-            new Error('Stripe unavailable')
-        );
-
-        await expect(
-            service.createCheckoutSession(PAYMENT_DETAILS)
-        ).rejects.toMatchObject({
-            status: 502,
-            code: 'STRIPE_CHECKOUT_FAILED'
-        });
-    });
-
-    test('rejects incomplete Stripe responses', async () => {
-        const { stripe, service } = setup();
-
-        stripe.checkout.sessions.create.mockResolvedValue({
-            id: 'cs_test_123',
-            url: null
-        });
-
-        await expect(
-            service.createCheckoutSession(PAYMENT_DETAILS)
-        ).rejects.toMatchObject({
-            status: 502,
-            code: 'INVALID_STRIPE_RESPONSE'
-        });
-    });
-
-    test('rejects missing redirect configuration', async () => {
-        const { stripe } = setup();
-
-        const service = createStripeCheckoutService({
+    test("rejects a modified Stripe line item", async () => {
+        const {
             stripe,
-            now: () => NOW,
-            successUrl: undefined,
-            cancelUrl: undefined
-        });
+            service,
+            payment
+        } = setup();
 
-        await expect(
-            service.createCheckoutSession(PAYMENT_DETAILS)
-        ).rejects.toMatchObject({
-            status: 503,
-            code: 'STRIPE_CONFIGURATION_ERROR'
+        payment.stripeRequest.line_items[0].price_data.unit_amount = 1;
+        await expect(service.createCheckoutSession(payment)).rejects.toMatchObject({ code: "INVALID_STRIPE_REQUEST" });
+
+        expect(stripe.checkout.sessions.create).not.toHaveBeenCalled();
+    });
+
+    test("reports Stripe API failures without disclosing internal errors", async () => {
+        const {
+            stripe,
+            service,
+            payment
+        } = setup();
+
+        stripe.checkout.sessions.create.mockRejectedValue(new Error("Stripe unavailable"));
+        await expect(service.createCheckoutSession(payment)).rejects.toMatchObject({
+            status: 502,
+            code: "STRIPE_CHECKOUT_FAILED"
         });
+    });
+
+    test("rejects missing session identity but allows a closed session ID for recovery", async () => {
+        const {
+            stripe,
+            service,
+            payment
+        } = setup();
+
+        stripe.checkout.sessions.create.mockResolvedValueOnce({ url: null });
+        await expect(service.createCheckoutSession(payment)).rejects.toMatchObject({ code: "INVALID_STRIPE_RESPONSE" });
+        stripe.checkout.sessions.create.mockResolvedValueOnce({ id: SESSION.stripeSessionId, url: null });
+
+        expect(await service.createCheckoutSession(payment)).toEqual({ ...SESSION, checkoutUrl: null });
+    });
+
+    test("rejects missing or invalid redirect configuration", () => {
+        expect(() => buildStripeCheckoutRequest(
+            DETAILS,
+            { successUrl: "", cancelUrl: "" }
+        )).toThrow(
+            expect.objectContaining({ code: "STRIPE_CONFIGURATION_ERROR" })
+        );
+        expect(() => buildStripeCheckoutRequest(DETAILS, {
+            ...URLS,
+            successUrl: "http://localhost:3000/success"
+        })).toThrow(expect.objectContaining({ code: "STRIPE_CONFIGURATION_ERROR" }));
     });
 });

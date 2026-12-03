@@ -2,7 +2,6 @@ import express from "express";
 import {
     BookingRuleError,
     validateBookingCreation,
-    validateCheckoutEligibility,
     validatePaymentTransition,
     analyzeSeatMap
 } from "../services/bookingRules.js";
@@ -16,7 +15,6 @@ import {
 
 export function createBookingRouter({
     validateCreation = validateBookingCreation,
-    validateCheckout = validateCheckoutEligibility,
     validatePayment = validatePaymentTransition,
     analyzeSeating = analyzeSeatMap,
     planCreation = planBookingCreation,
@@ -57,7 +55,6 @@ export function createBookingRouter({
 
     // Internal endpoints used by backend coordination.
     post("/internal/bookings/validate", validateCreation);
-    post("/internal/bookings/checkout/validate", validateCheckout);
     post("/internal/bookings/payment-result/validate", validatePayment);
     post("/internal/bookings/seating/analyze", analyzeSeating);
 
