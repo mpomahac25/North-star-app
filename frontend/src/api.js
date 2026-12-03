@@ -382,7 +382,7 @@ export async function deleteAdminTheatre(id) {
 
 export async function createAdminRoom(theatreId, roomPayload) {
   if (USE_ADMIN_MOCK) {
-    return { ...roomPayload, id: Date.now(), theatreId };
+    return { ...roomPayload, id: Date.now() };
   }
   return apiRequest(
     `/api/admin/theatres/${encodeURIComponent(theatreId)}/rooms`,
@@ -436,7 +436,6 @@ export async function importMovieFromOmdb(moviePayload) {
       id: moviePayload.id ?? Date.now(),
     };
   }
-
   return apiRequest("/api/admin/movies/import", {
     method: "POST",
     body: JSON.stringify({
@@ -453,7 +452,6 @@ export async function createAdminScreening(screeningPayload) {
       id: Date.now(),
     };
   }
-
   return apiRequest("/api/admin/screenings", {
     method: "POST",
     body: JSON.stringify(screeningPayload),
@@ -467,7 +465,6 @@ export async function updateAdminScreening(id, screeningPayload) {
       id,
     };
   }
-
   return apiRequest(`/api/admin/screenings/${encodeURIComponent(id)}`, {
     method: "PUT",
     body: JSON.stringify(screeningPayload),
@@ -508,36 +505,20 @@ export async function cancelBooking(
     );
 }
 
-export async function createPaymentCheckoutSession(bookingId) {
-  const numericBookingId = Number(bookingId);
-
-  if (
-    !Number.isSafeInteger(numericBookingId) ||
-    numericBookingId < 1 ||
-    numericBookingId > 2147483647
-  ) {
-    throw new Error(
-      "A valid numeric Booking ID is required. Maximum allowed value is 2147483647.",
-    );
-  }
-
-  return apiRequest("/api/payments/checkout-sessions", {
-    method: "POST",
-    body: JSON.stringify({
-      bookingId: numericBookingId,
-    }),
-  });
+export async function fetchCustomerBookings(signal) {
+    return apiRequest("/api/bookings/mine", { signal });
 }
 
-export async function fetchPaymentSessionStatus(sessionId) {
-  const trimmedSessionId =
-    typeof sessionId === "string" ? sessionId.trim() : "";
+export async function createPaymentCheckoutSession(bookings) {
+    return apiRequest("/api/payments/checkout-sessions", {
+        method: "POST",
+        body: JSON.stringify({ bookings }),
+    });
+}
 
-  if (!trimmedSessionId) {
-    throw new Error("Missing Stripe checkout session ID.");
-  }
-
-  return apiRequest(
-    `/api/payments/checkout-sessions/${encodeURIComponent(trimmedSessionId)}/status`,
-  );
+export async function fetchPaymentSessionStatus(sessionId, signal) {
+    return apiRequest(
+        `/api/payments/checkout-sessions/${encodeURIComponent(sessionId)}/status`,
+        { signal },
+    );
 }

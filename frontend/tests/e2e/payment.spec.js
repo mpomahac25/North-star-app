@@ -1,272 +1,371 @@
 import { test, expect } from "@playwright/test";
 
-const SAMPLE_SESSION = {
-  bookingId: 123,
-  paymentId: "550e8400-e29b-41d4-a716-446655440000",
-  stripeSessionId: "cs_test_a1b2c3d4e5",
-  checkoutUrl: "https://checkout.stripe.com/c/pay/cs_test_a1b2c3d4e5",
-  status: "pending_payment",
-  paymentExpiresAt: "2030-12-01T18:15:00.000Z",
-};
+const GROUP_ID = "550e8400-e29b-41d4-a716-446655440000";
+const SESSION_ID = "cs_test_group_checkout";
+const STRIPE_URL = `https://checkout.stripe.com/c/pay/${SESSION_ID}`;
+const POSTER = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+const TOKENS = ["A".repeat(43), "B".repeat(43)];
 
-test.describe("Stripe Payment & Checkout Flow", () => {
-  test("Starts Stripe Checkout session, prevents double submit, and redirects to checkoutUrl", async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: 1280, height: 800 });
+function fixture({ started = false, expiredHold = false } = {}) {
+    const items = [
+        {
+            id: "screening-10",
+            screeningId: "10",
+            movieId: "42",
+            movieTitle: "Drive",
+            posterUrl: POSTER,
+            theatre: "Rio Oulu",
+            showtime: "18:00",
+            seats: [{ row: 3, number: 25, ticketType: "adult" }],
+            unitPriceCents: 1300,
+            priceCents: 1300,
+        },
+        {
+            id: "screening-20",
+            screeningId: "20",
+            movieId: "43",
+            movieTitle: "Second movie",
+            theatre: "Rio Tampere",
+            showtime: "20:00",
+            seats: [{ row: 0, number: 1, ticketType: "child" }],
+            unitPriceCents: 1300,
+            priceCents: 650,
+        },
+    ];
+    const holdExpiresAt = new Date(Date.now() + (expiredHold ? -60000 : 900000)).toISOString();
+    const bookings = items.map((item, index) => ({
+        bookingId: index + 123,
+        screeningId: Number(item.screeningId),
+        bookingAccessToken: TOKENS[index],
+        currency: "eur",
+        status: "held",
+        amountCents: item.priceCents,
+        holdExpiresAt,
+        tickets: item.seats.map((seat) => ({
+            ...seat,
+            discountType: seat.ticketType === "child" ? "child" : null,
+            priceCents: item.priceCents,
+        })),
+    }));
+    const payment = {
+        paymentGroupId: GROUP_ID,
+        stripeSessionId: SESSION_ID,
+        checkoutUrl: STRIPE_URL,
+        status: "pending_payment",
+        bookings: bookings.map(({ bookingId, amountCents }) => ({
+            bookingId,
+            amountCents,
+        })),
+        amountCents: 1950,
+        currency: "eur",
+        paymentExpiresAt: new Date(Date.now() + 600000).toISOString(),
+    };
+    const prepared = {
+        mode: "checkout",
+        origin: "cart",
+        customerKey: "guest",
+        email: "guest@example.test",
+        items,
+        bookings,
+        selectionKey: JSON.stringify(items.map((item) => ({
+            screeningId: Number(item.screeningId),
+            seats: item.seats,
+        }))),
+        amountCents: payment.amountCents,
+        currency: "eur",
+        holdExpiresAt,
+        ...(started && { paymentStarted: true, payment }),
+    };
 
-    let postCalls = 0;
+    return { items, bookings, payment, prepared };
+}
 
-    await page.route(
-      (url) => url.pathname === "/api/payments/checkout-sessions",
-      async (route) => {
-        postCalls += 1;
-        const payload = route.request().postDataJSON();
-        expect(payload).toEqual({ bookingId: 123 });
+function expectedReferences() {
+    return {
+        bookings: [
+            { bookingId: 123, bookingAccessToken: TOKENS[0] },
+            { bookingId: 124, bookingAccessToken: TOKENS[1] },
+        ],
+    };
+}
 
-        await new Promise((resolve) => setTimeout(resolve, 250));
+async function mockCustomer(page, user = null) {
+    await page.route("**/api/auth/me", (route) => route.fulfill({
+        status: user ? 200 : 401,
+        json: user ? { user } : {},
+    }));
+}
 
-        await route.fulfill({
-          status: 201,
-          contentType: "application/json",
-          body: JSON.stringify(SAMPLE_SESSION),
-        });
-      },
-    );
+async function seedCheckout(page, items, prepared = null) {
+    await page.addInitScript(({ items, prepared }) => {
+        if (window.location.origin !== "http://127.0.0.1:3000") {
+            return;
+        }
+        if (sessionStorage.getItem("payment_test_seeded")) {
+            return;
+        }
 
-    await page.route("https://checkout.stripe.com/**", (route) =>
-      route.fulfill({
+        sessionStorage.setItem("payment_test_seeded", "1");
+        sessionStorage.setItem("rio_cart_items", JSON.stringify(items));
+
+        if (prepared) {
+            sessionStorage.setItem("rio_prepared_cart", JSON.stringify(prepared));
+        }
+    }, { items, prepared });
+}
+
+async function mockStripe(page) {
+    await page.route("https://checkout.stripe.com/**", (route) => route.fulfill({
         status: 200,
         contentType: "text/html",
         body: "<html><body><h1>Stripe Hosted Checkout Mock</h1></body></html>",
-      }),
-    );
+    }));
+}
 
-    await page.goto("/checkout?bookingId=123");
+function statusUrl() {
+    return `**/api/payments/checkout-sessions/${SESSION_ID}/status`;
+}
 
-    await expect(
-      page.getByRole("heading", { name: "Complete your payment" }),
-    ).toBeVisible();
+function statusResponse(payment, status, bookingConfirmed = false) {
+    const { checkoutUrl, ...result } = payment;
+    void checkoutUrl;
 
-    const bookingDisplay = page.getByLabel("Booking ID");
-    await expect(bookingDisplay).toHaveText("#123");
-    await expect(page.locator("input#checkout-booking-id")).toHaveCount(0);
+    return {
+        ...result,
+        status,
+        bookingConfirmed,
+        paidAt: status === "paid" ? new Date().toISOString() : null,
+    };
+}
 
-    const submitButton = page.getByRole("button", {
-      name: "Proceed to Stripe Checkout",
-    });
+async function readCart(page) {
+    return page.evaluate(() => JSON.parse(sessionStorage.getItem("rio_cart_items")));
+}
 
-    await submitButton.click();
+async function readPrepared(page) {
+    return page.evaluate(() => JSON.parse(sessionStorage.getItem("rio_prepared_cart")));
+}
 
-    await expect(
-      page.getByRole("button", { name: "Redirecting to Stripe..." }),
-    ).toBeDisabled();
+test.describe("Stripe Payment & Checkout Flow", () => {
+    test("creates one Stripe Checkout Session for two guest bookings and prevents double submission", async ({ page }) => {
+        const { items, prepared, payment } = fixture();
+        await mockCustomer(page);
+        await seedCheckout(page, items, prepared);
+        await mockStripe(page);
 
-    await expect(page).toHaveURL(SAMPLE_SESSION.checkoutUrl);
-    expect(postCalls).toBe(1);
-  });
-
-  test("Blocks manual booking ID editing and displays backend errors on checkout", async ({
-    page,
-  }) => {
-    await page.goto("/checkout");
-
-    const submitButton = page.getByRole("button", {
-      name: "Proceed to Stripe Checkout",
-    });
-
-    await expect(page.getByLabel("Booking ID")).toHaveText("No active booking");
-    await expect(page.locator("input#checkout-booking-id")).toHaveCount(0);
-    await expect(page.getByRole("status")).toContainText(
-      "No active booking was detected.",
-    );
-    await expect(submitButton).toBeDisabled();
-
-    await page.goto("/checkout?bookingId=2147483648");
-    await expect(page.getByLabel("Booking ID")).toHaveText("No active booking");
-    await expect(submitButton).toBeDisabled();
-
-    await page.route(
-      (url) => url.pathname === "/api/payments/checkout-sessions",
-      (route) =>
-        route.fulfill({
-          status: 404,
-          contentType: "application/json",
-          body: JSON.stringify({
-            error: {
-              code: "BOOKING_NOT_FOUND",
-              message: "Booking #999 was not found.",
-            },
-          }),
-        }),
-    );
-
-    await page.goto("/checkout?bookingId=999");
-    await expect(page.getByLabel("Booking ID")).toHaveText("#999");
-    await submitButton.click();
-
-    await expect(page.getByRole("alert")).toContainText(
-      "Booking #999 was not found.",
-    );
-    await expect(submitButton).toBeEnabled();
-  });
-
-  test("Success page polls backend until webhook marks session paid", async ({
-    page,
-  }) => {
-    let isPaid = false;
-    let statusChecks = 0;
-
-    await page.route(
-      (url) =>
-        url.pathname ===
-        `/api/payments/checkout-sessions/${SAMPLE_SESSION.stripeSessionId}/status`,
-      (route) => {
-        statusChecks += 1;
-        return route.fulfill({
-          status: 200,
-          contentType: "application/json",
-          body: JSON.stringify({
-            ...SAMPLE_SESSION,
-            status: isPaid ? "paid" : "pending_payment",
-            paidAt: isPaid ? "2026-11-29T12:00:00.000Z" : null,
-          }),
+        let requests = 0;
+        let releaseResponse;
+        const responseReady = new Promise((resolve) => {
+            releaseResponse = resolve;
         });
-      },
-    );
 
-    await page.goto(
-      `/checkout/success?session_id=${SAMPLE_SESSION.stripeSessionId}`,
-    );
+        await page.route("**/api/payments/checkout-sessions", async (route) => {
+            requests += 1;
+            expect(route.request().postDataJSON()).toEqual(expectedReferences());
+            await responseReady;
+            await route.fulfill({ status: 201, json: payment });
+        });
 
-    await expect(
-      page.getByRole("heading", { name: "Verifying your payment..." }),
-    ).toBeVisible();
-    await expect(
-      page.getByRole("heading", { name: "Booking confirmed" }),
-    ).toHaveCount(0);
+        await page.goto("/checkout");
+        await expect(page.getByLabel("Booking ID")).toHaveText("#123, #124");
+        await expect(page.locator("input#checkout-booking-id")).toHaveCount(0);
+        await expect(page.getByRole("img", { name: "Drive poster" })).toHaveAttribute("src", POSTER);
+        await expect(page.getByText("Wheelchair spaces W1", { exact: true })).toBeVisible();
 
-    const checksBeforeWebhook = statusChecks;
-    isPaid = true;
+        try {
+            await page.getByRole("button", { name: "Proceed to Stripe Checkout" }).click();
+            await expect(page.getByRole("button", { name: "Redirecting to Stripe..." })).toBeDisabled();
+            await expect.poll(() => requests).toBe(1);
+            expect((await readPrepared(page)).paymentStarted).toBe(true);
+        } finally {
+            releaseResponse();
+        }
 
-    await expect(
-      page.getByRole("heading", { name: "Booking confirmed" }),
-    ).toBeVisible({
-      timeout: 6000,
+        await expect(page).toHaveURL(STRIPE_URL);
+        expect(requests).toBe(1);
     });
 
-    expect(statusChecks).toBeGreaterThan(checksBeforeWebhook);
-    await expect(page.getByText("#123")).toBeVisible();
-    await expect(page.getByText("Paid", { exact: true })).toBeVisible();
-    await expect(page.getByText("29.11.2026")).toBeVisible();
-    await expect(page.getByText(SAMPLE_SESSION.paymentId)).toBeVisible();
-    await expect(page.getByText("Made for the big screen.")).toBeVisible();
-  });
+    test("rejects arbitrary reservation references and shows backend errors without losing a prepared checkout", async ({ page }) => {
+        const { items } = fixture();
+        await mockCustomer(page);
+        await seedCheckout(page, items);
 
-  test("Success page handles missing session_id and failed payment status", async ({
-    page,
-  }) => {
-    await page.goto("/checkout/success");
+        await page.goto("/checkout?bookingId=2147483648");
+        await expect(page.getByLabel("Booking ID")).toHaveText("No active booking");
+        await expect(page.getByText("A valid reservation reference is required.")).toBeVisible();
+        await expect(page.getByRole("button", { name: "Proceed to Stripe Checkout" })).toBeDisabled();
 
-    await expect(
-      page.getByRole("heading", { name: "Missing payment session" }),
-    ).toBeVisible();
-    await expect(page.getByRole("alert")).toContainText(
-      "We cannot verify payment without a valid Stripe session identifier.",
-    );
+        const { prepared } = fixture();
+        await page.evaluate((record) => {
+            sessionStorage.setItem("rio_prepared_cart", JSON.stringify(record));
+        }, prepared);
+        await page.route("**/api/payments/checkout-sessions", (route) => route.fulfill({
+            status: 502,
+            json: { error: { code: "STRIPE_CHECKOUT_FAILED", message: "Stripe is unavailable." } },
+        }));
 
-    await page.route(
-      (url) =>
-        url.pathname ===
-        `/api/payments/checkout-sessions/${SAMPLE_SESSION.stripeSessionId}/status`,
-      (route) =>
-        route.fulfill({
-          status: 200,
-          contentType: "application/json",
-          body: JSON.stringify({
-            ...SAMPLE_SESSION,
-            status: "failed",
-          }),
-        }),
-    );
-
-    await page.goto(
-      `/checkout/success?session_id=${SAMPLE_SESSION.stripeSessionId}`,
-    );
-
-    await expect(
-      page.getByRole("heading", { name: "Payment not confirmed" }),
-    ).toBeVisible();
-
-    const retryLink = page.getByRole("link", {
-      name: "Return to Checkout",
-    });
-    await expect(retryLink).toHaveAttribute("href", "/checkout?bookingId=123");
-  });
-
-  test("Cancel page preserves booking reference without assuming cancellation and allows retry", async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: 390, height: 844 });
-
-    await page.goto("/checkout?bookingId=123");
-    await page.evaluate(() => {
-      window.sessionStorage.setItem("rio_active_booking_id", "123");
+        await page.goto("/checkout");
+        await page.getByRole("button", { name: "Proceed to Stripe Checkout" }).click();
+        await expect(page.getByRole("alert")).toContainText("Stripe is unavailable.");
+        await expect(page.getByRole("button", { name: "Retry Payment" })).toBeEnabled();
+        expect((await readPrepared(page)).bookings).toHaveLength(2);
     });
 
-    await page.goto("/checkout/cancel");
+    test("confirms every booking before clearing only the purchased cart items", async ({ page }) => {
+        const { items, prepared, payment } = fixture({ started: true, expiredHold: true });
+        const extra = {
+            ...items[0],
+            id: "screening-30",
+            screeningId: "30",
+            movieTitle: "Unrelated movie",
+        };
+        await mockCustomer(page);
+        await seedCheckout(page, [...items, extra], prepared);
 
-    await expect(
-      page.getByRole("heading", { name: "Payment was not completed" }),
-    ).toBeVisible();
-    await expect(page.getByRole("status")).toContainText(
-      "Your booking has not been automatically cancelled",
-    );
-    await expect(page.getByText("#123")).toBeVisible();
-    await expect(page.getByText("Made for the big screen.")).toBeVisible();
+        let outcome = "pending_payment";
+        let synchronized = false;
+        let checks = 0;
 
-    const hasHorizontalScroll = await page.evaluate(
-      () =>
-        document.documentElement.scrollWidth >
-        document.documentElement.clientWidth,
-    );
-    expect(hasHorizontalScroll).toBe(false);
+        await page.route(statusUrl(), (route) => {
+            checks += 1;
+            return route.fulfill({ json: statusResponse(payment, outcome, synchronized) });
+        });
 
-    await page.getByRole("link", { name: "Retry Payment" }).click();
-    await expect(page).toHaveURL(/\/checkout\?bookingId=123$/);
-    await expect(page.getByLabel("Booking ID")).toHaveText("#123");
-  });
+        await page.goto(`/checkout/success?session_id=${SESSION_ID}`);
+        await expect(page.getByRole("heading", { name: "Verifying your payment..." })).toBeVisible();
+        outcome = "paid";
 
-  test("Displays movie poster and locked booking summary on checkout", async ({
-    page,
-  }) => {
-    const posterDataUrl =
-      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+        await expect(page.getByRole("heading", { name: "Payment received" })).toBeVisible();
+        await expect(page.getByRole("heading", { name: "Booking confirmed" })).toHaveCount(0);
+        expect(await readCart(page)).toHaveLength(3);
+        expect(await readPrepared(page)).not.toBeNull();
 
-    await page.route(
-      (url) => url.pathname === "/api/movies/42",
-      (route) =>
-        route.fulfill({
-          status: 200,
-          contentType: "application/json",
-          body: JSON.stringify({
-            id: 42,
-            title: "Drive",
-            posterUrl: posterDataUrl,
-          }),
-        }),
-    );
+        synchronized = true;
+        await expect(page.getByRole("heading", { name: "Booking confirmed" })).toBeVisible();
+        await expect(page.getByText("#123, #124")).toBeVisible();
+        await expect(page.getByText(GROUP_ID)).toBeVisible();
+        expect(checks).toBeGreaterThanOrEqual(3);
+        expect(await readPrepared(page)).toBeNull();
+        expect((await readCart(page)).map((item) => item.screeningId)).toEqual(["30"]);
+    });
 
-    await page.goto(
-      "/checkout?bookingId=123&movieId=42&theatre=Rio%20Oulu&showtime=18:00&seats=A1,%20A2",
-    );
+    test("cancelled checkout resumes the same payment after its original hold expires", async ({ page }) => {
+        const { items, prepared, payment } = fixture({ started: true, expiredHold: true });
+        await mockCustomer(page);
+        await seedCheckout(page, items, prepared);
+        await mockStripe(page);
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.route(statusUrl(), (route) => route.fulfill({
+            json: statusResponse(payment, "pending_payment"),
+        }));
 
-    await expect(page.getByLabel("Booking ID")).toHaveText("#123");
-    await expect(page.getByText("Drive")).toBeVisible();
-    await expect(page.getByText("Rio Oulu · 18:00 · A1, A2")).toBeVisible();
+        let requests = 0;
+        await page.route("**/api/payments/checkout-sessions", (route) => {
+            requests += 1;
+            expect(route.request().postDataJSON()).toEqual(expectedReferences());
+            return route.fulfill({ status: 200, json: payment });
+        });
 
-    const poster = page.getByRole("img", { name: "Drive poster" });
-    await expect(poster).toBeVisible();
-    await expect(poster).toHaveAttribute("src", posterDataUrl);
-  });
+        await page.goto("/checkout/cancel");
+        await expect(page.getByRole("heading", { name: "Payment was not completed" })).toBeVisible();
+        await expect(page.getByText("#123, #124")).toBeVisible();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)).toBe(false);
+        await page.getByRole("link", { name: "Retry Payment" }).click();
+        await expect(page).toHaveURL(/\/checkout$/);
+        await expect(page.getByLabel("Booking ID")).toHaveText("#123, #124");
+        await page.getByRole("button", { name: "Retry Payment" }).click();
+        await expect(page).toHaveURL(STRIPE_URL);
+        expect(requests).toBe(1);
+    });
+
+    test("keeps selections when payment fails and handles a missing session", async ({ page }) => {
+        const { items, prepared, payment } = fixture({ started: true });
+        await mockCustomer(page);
+        await seedCheckout(page, items, prepared);
+
+        await page.goto("/checkout/success");
+        await expect(page.getByRole("heading", { name: "Missing payment session" })).toBeVisible();
+        expect(await readPrepared(page)).not.toBeNull();
+
+        await page.route(statusUrl(), (route) => route.fulfill({
+            json: statusResponse(payment, "failed"),
+        }));
+        await page.goto(`/checkout/success?session_id=${SESSION_ID}`);
+        await expect(page.getByRole("heading", { name: "Payment not confirmed" })).toBeVisible();
+        await expect(page.getByRole("link", { name: "Return to Checkout" })).toHaveAttribute("href", "/checkout");
+        expect(await readPrepared(page)).toBeNull();
+        expect(await readCart(page)).toHaveLength(2);
+    });
+
+    test("recovers an interrupted checkout request using the original bookings", async ({ page }) => {
+        const { items, prepared, payment } = fixture();
+        await mockCustomer(page);
+        await seedCheckout(page, items, prepared);
+        await mockStripe(page);
+
+        let requests = 0;
+        await page.route("**/api/payments/checkout-sessions", (route) => {
+            requests += 1;
+            expect(route.request().postDataJSON()).toEqual(expectedReferences());
+
+            if (requests === 1) {
+                return route.abort();
+            }
+            return route.fulfill({ status: 200, json: payment });
+        });
+        await page.goto("/checkout");
+        await page.getByRole("button", { name: "Proceed to Stripe Checkout" }).click();
+        await expect(page.getByRole("button", { name: "Retry Payment" })).toBeEnabled();
+        await page.evaluate(() => {
+            const record = JSON.parse(sessionStorage.getItem("rio_prepared_cart"));
+            record.holdExpiresAt = new Date(Date.now() - 60000).toISOString();
+            sessionStorage.setItem("rio_prepared_cart", JSON.stringify(record));
+        });
+        await page.reload();
+        await expect(page.getByLabel("Booking ID")).toHaveText("#123, #124");
+        await page.getByRole("button", { name: "Retry Payment" }).click();
+        await expect(page).toHaveURL(STRIPE_URL);
+        expect(requests).toBe(2);
+    });
+
+    test("pays an existing account reservation through the same collection API", async ({ page }) => {
+        const { items, bookings, payment } = fixture();
+        const user = { id: 12, email: "registered@example.test", username: "registered" };
+        const booking = {
+            ...bookings[0],
+            status: "reserved",
+            bookingAccessToken: undefined,
+            bookingMode: "pay_later",
+            holdExpiresAt: null,
+            movieTitle: "Drive",
+            theatreName: "Rio Oulu",
+            roomName: "Room 1",
+            screeningStartTime: new Date(Date.now() + 86400000).toISOString(),
+        };
+        await mockCustomer(page, user);
+        await seedCheckout(page, items);
+        await mockStripe(page);
+        await page.route("**/api/bookings/mine", (route) => route.fulfill({ json: { bookings: [booking] } }));
+        await page.route("**/api/payments/checkout-sessions", (route) => {
+            expect(route.request().postDataJSON()).toEqual({ bookings: [{ bookingId: 123 }] });
+            return route.fulfill({
+                status: 201,
+                json: { ...payment, bookings: [payment.bookings[0]], amountCents: 1300 },
+            });
+        });
+
+        await page.goto("/checkout?bookingId=123");
+        await expect(page.getByLabel("Booking ID")).toHaveText("#123");
+        await expect(page.getByText("Drive", { exact: true })).toBeVisible();
+        await expect(page.getByText("Second movie", { exact: true })).toHaveCount(0);
+        await page.getByRole("button", { name: "Proceed to Stripe Checkout" }).click();
+        await expect(page).toHaveURL(STRIPE_URL);
+    });
+
+    test("rejects malformed session IDs through the real frontend proxy and backend", async ({ request }) => {
+        const result = await request.get("/api/payments/checkout-sessions/invalid/status");
+
+        expect(result.status()).toBe(400);
+        expect((await result.json()).error.code).toBe("INVALID_SESSION_ID");
+    });
 });

@@ -15,8 +15,7 @@ import RegisterPage from "./pages/RegisterPage";
 import VerifyEmailPage from "./pages/VerifyEmailPage";
 import SelectSeatsPage from "./pages/SelectSeatsPage";
 import CheckoutPage from "./pages/CheckoutPage";
-import PaymentSuccessPage from "./pages/PaymentSuccessPage";
-import PaymentCancelPage from "./pages/PaymentCancelPage";
+import PaymentResultPage from "./pages/PaymentResultPage";
 import ProfilePage from "./pages/ProfilePage";
 import TopNav from "./components/layout/TopNav";
 import BottomNav from "./components/layout/BottomNav";
@@ -136,15 +135,10 @@ export default function App() {
                     <Route path="/cart" element={<CartPage />} />
                     <Route
                         path="/checkout"
-                        element={
-                            <CheckoutPage
-                                user={user}
-                                authState={authState}
-                            />
-                        }
+                        element={<CheckoutPage user={user} authState={authState} />}
                     />
-                    <Route path="/checkout/success" element={<PaymentSuccessPage />} />
-                    <Route path="/checkout/cancel" element={<PaymentCancelPage />} />
+                    <Route path="/checkout/success" element={<PaymentResultPage key="success" />} />
+                    <Route path="/checkout/cancel" element={<PaymentResultPage key="cancel" cancelled />} />
                     <Route
                         path="/profile"
                         element={
