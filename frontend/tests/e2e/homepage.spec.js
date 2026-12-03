@@ -22,11 +22,11 @@ const featuredMovies = [
 async function mockFeaturedMovies(page, body = featuredMovies, status = 200) {
     const responseBody = Array.isArray(body)
         ? {
-            items: body,
-            total: body.length,
-            page: 1,
-            limit: 8,
-        }
+              items: body,
+              total: body.length,
+              page: 1,
+              limit: 8,
+          }
         : body;
 
     await page.route(
@@ -40,7 +40,43 @@ async function mockFeaturedMovies(page, body = featuredMovies, status = 200) {
     );
 }
 
+const featuredTheatres = [
+    {
+        id: 1,
+        name: "Rio Oulu",
+        city: "Oulu",
+        address: "Hallituskatu 11",
+        rooms: [
+            { id: 1, name: "Room 1", capacity: 100 },
+            { id: 2, name: "Room 2", capacity: 200 },
+        ],
+    },
+    {
+        id: 2,
+        name: "Rio Tampere",
+        city: "Tampere",
+        address: "Hämeenkatu 20",
+        rooms: [{ id: 3, name: "Room 1", capacity: 100 }],
+    },
+];
+
+async function mockTheatres(page, body = featuredTheatres, status = 200) {
+    await page.route(
+        (url) => url.pathname === "/api/theatres",
+        (route) =>
+            route.fulfill({
+                status,
+                contentType: "application/json",
+                body: JSON.stringify(body),
+            }),
+    );
+}
+
 test.describe("Homepage", () => {
+    test.beforeEach(async ({ page }) => {
+        await mockTheatres(page);
+    });
+
     test("Displays homepage content and movie information", async ({ page }) => {
         const movieRequest = page.waitForRequest(
             (request) => new URL(request.url()).pathname === "/api/movies",
@@ -55,33 +91,25 @@ test.describe("Homepage", () => {
         expect(params.get("page")).toBe("1");
         expect(params.get("limit")).toBe("8");
 
-        await expect(
-            page.getByRole("heading", { name: "Featured Movies" }),
-        ).toBeVisible();
+        await expect(page.getByRole("heading", { name: "Featured Movies" })).toBeVisible();
 
-        await expect(page.locator(".movie-card-coming")).toHaveCount(2);
+        await expect(page.locator(".cinema-card")).toHaveCount(2);
 
-        const drive = page.locator(".movie-card-coming").filter({
-            has: page.getByRole("heading", { name: "Drive", exact: true }),
+        const oulu = page.locator(".cinema-card").filter({
+            has: page.getByRole("heading", { name: "Rio Oulu", exact: true }),
         });
 
-        await expect(drive.getByRole("heading", { name: "Drive" })).toBeVisible();
-        await expect(drive.locator(".release-date")).toHaveText("2011");
-        await expect(drive.locator("img")).toHaveAttribute("src", poster);
+        await expect(oulu.locator(".cinema-distance")).toHaveText("Oulu");
+        await expect(oulu.locator(".cinema-status")).toHaveText("Hallituskatu 11");
+        await expect(oulu.locator(".cinema-rating")).toHaveText("2 rooms");
 
-        const laLaLand = page.locator(".movie-card-coming").filter({
-            has: page.getByRole("heading", { name: "La La Land" }),
+        const tampere = page.locator(".cinema-card").filter({
+            has: page.getByRole("heading", { name: "Rio Tampere", exact: true }),
         });
 
-        await expect(laLaLand.locator(".release-date")).toHaveText("2016");
-        await expect(laLaLand.locator("img")).toHaveAttribute("src", poster);
-
-        await expect(
-            page.getByRole("heading", { name: "Rio Movie Theaters" }),
-        ).toBeVisible();
-
-        await expect(page.getByText("Oulu Rio Cinema")).toBeVisible();
-        await expect(page.getByText("Tampere Rio Cinema")).toBeVisible();
+        await expect(tampere.locator(".cinema-distance")).toHaveText("Tampere");
+        await expect(tampere.locator(".cinema-status")).toHaveText("Hämeenkatu 20");
+        await expect(tampere.locator(".cinema-rating")).toHaveText("1 room");
     });
 
     test("Displays a maximum of eight featured movies", async ({ page }) => {
@@ -98,18 +126,16 @@ test.describe("Homepage", () => {
 
         await expect(page.locator(".movie-card-coming")).toHaveCount(8);
 
-        await expect(
-            page.getByRole("heading", { name: "Movie 8" }),
-        ).toBeVisible();
+        await expect(page.getByRole("heading", { name: "Movie 8" })).toBeVisible();
 
-        await expect(
-            page.getByRole("heading", { name: "Movie 9" }),
-        ).toHaveCount(0);
+        await expect(page.getByRole("heading", { name: "Movie 9" })).toHaveCount(0);
 
-        await page.getByRole("heading", {
-            name: "Movie 8",
-            exact: true,
-        }).click();
+        await page
+            .getByRole("heading", {
+                name: "Movie 8",
+                exact: true,
+            })
+            .click();
 
         await expect(page).toHaveURL(/\/details\/107$/);
     });
@@ -164,9 +190,7 @@ test.describe("Homepage", () => {
 
         await expect(page.locator(".movie-card-coming")).toHaveCount(2);
 
-        await expect(
-            page.getByRole("status").filter({ hasText: "Loading movies" }),
-        ).toHaveCount(0);
+        await expect(page.getByRole("status").filter({ hasText: "Loading movies" })).toHaveCount(0);
 
         const drive = page.locator(".movie-card-coming").filter({
             has: page.getByRole("heading", { name: "Drive", exact: true }),
@@ -251,10 +275,7 @@ test.describe("Homepage", () => {
     });
 
     test("Handles malformed movie entries gracefully", async ({ page }) => {
-        await mockFeaturedMovies(page, [
-            featuredMovies[0],
-            null,
-        ]);
+        await mockFeaturedMovies(page, [featuredMovies[0], null]);
 
         await page.goto("/");
 
@@ -282,9 +303,7 @@ test.describe("Homepage", () => {
 
         await expect(movieCard).toHaveCount(1);
 
-        await expect(
-            movieCard.getByRole("heading", { name: "Drive" }),
-        ).toBeVisible();
+        await expect(movieCard.getByRole("heading", { name: "Drive" })).toBeVisible();
 
         await expect(movieCard.locator(".release-date")).toHaveText("2011");
         await expect(movieCard.locator("img")).toHaveCount(0);
@@ -309,9 +328,7 @@ test.describe("Homepage", () => {
 
         await page.goBack();
 
-        await expect(
-            page.getByRole("heading", { name: "Featured Movies" }),
-        ).toBeVisible();
+        await expect(page.getByRole("heading", { name: "Featured Movies" })).toBeVisible();
 
         const laLaLand = page.locator(".movie-card-coming").filter({
             has: page.getByRole("heading", { name: "La La Land", exact: true }),
@@ -342,10 +359,12 @@ test.describe("Homepage", () => {
         await expect(movieCard).toHaveCount(1);
         await expect(movieCard.locator("img")).toHaveCount(0);
 
-        await movieCard.getByRole("heading", {
-            name: "La La Land",
-            exact: true,
-        }).click();
+        await movieCard
+            .getByRole("heading", {
+                name: "La La Land",
+                exact: true,
+            })
+            .click();
 
         await expect(page).toHaveURL(/\/details\/43$/);
     });
@@ -367,10 +386,7 @@ test.describe("Homepage", () => {
                 invalidMovie.id = id;
             }
 
-            await mockFeaturedMovies(page, [
-                featuredMovies[0],
-                invalidMovie,
-            ]);
+            await mockFeaturedMovies(page, [featuredMovies[0], invalidMovie]);
 
             await page.goto("/", { waitUntil: "domcontentloaded" });
 
@@ -382,5 +398,130 @@ test.describe("Homepage", () => {
         });
     }
 
+    test("Displays an empty-state message when no theatres are available", async ({ page }) => {
+        await mockFeaturedMovies(page);
+        await mockTheatres(page, []);
+        await page.goto("/");
 
+        await expect(
+            page.getByRole("status").filter({ hasText: "No theatres available." }),
+        ).toBeVisible();
+
+        await expect(page.locator(".cinema-card")).toHaveCount(0);
+    });
+
+    test("Displays a loading state while waiting for theatres", async ({ page }) => {
+        let releaseResponse;
+
+        const responseGate = new Promise((resolve) => {
+            releaseResponse = resolve;
+        });
+
+        await mockFeaturedMovies(page);
+        await page.route(
+            (url) => url.pathname === "/api/theatres",
+            async (route) => {
+                await responseGate;
+
+                await route.fulfill({
+                    status: 200,
+                    contentType: "application/json",
+                    body: JSON.stringify(featuredTheatres),
+                });
+            },
+        );
+
+        try {
+            await page.goto("/");
+
+            await expect(
+                page.getByRole("status").filter({ hasText: "Loading theatres" }),
+            ).toBeVisible();
+
+            await expect(page.locator(".cinema-card")).toHaveCount(0);
+        } finally {
+            releaseResponse();
+        }
+
+        await expect(page.locator(".cinema-card")).toHaveCount(2);
+
+        await expect(page.getByRole("status").filter({ hasText: "Loading theatres" })).toHaveCount(
+            0,
+        );
+    });
+
+    for (const status of [500, 503]) {
+        test(`Handles HTTP ${status} errors when loading theatres`, async ({ page }) => {
+            await mockFeaturedMovies(page);
+            await mockTheatres(
+                page,
+                {
+                    error: {
+                        code: "THEATRES_READ_FAILED",
+                        message: "Could not load theatres from the database.",
+                    },
+                },
+                status,
+            );
+
+            await page.goto("/");
+
+            await expect(page.getByRole("alert")).toHaveText(
+                "Could not load theatres. Please try again later.",
+            );
+
+            await expect(page.locator(".cinema-card")).toHaveCount(0);
+        });
+    }
+
+    test("Handles network failures when loading theatres", async ({ page }) => {
+        await mockFeaturedMovies(page);
+        await page.route(
+            (url) => url.pathname === "/api/theatres",
+            (route) => route.abort("failed"),
+        );
+
+        await page.goto("/");
+
+        await expect(page.getByRole("alert")).toHaveText(
+            "Could not load theatres. Please try again later.",
+        );
+
+        await expect(page.locator(".cinema-card")).toHaveCount(0);
+    });
+
+    test("Rejects non-array theatre responses", async ({ page }) => {
+        await mockFeaturedMovies(page);
+        await mockTheatres(page, { theatres: featuredTheatres });
+
+        await page.goto("/");
+
+        await expect(page.getByRole("alert")).toHaveText(
+            "Could not load theatres. Please try again later.",
+        );
+
+        await expect(page.locator(".cinema-card")).toHaveCount(0);
+    });
+
+    for (const [scenario, invalidTheatre] of [
+        ["missing id", { ...featuredTheatres[0], id: undefined }],
+        ["zero id", { ...featuredTheatres[0], id: 0 }],
+        ["negative id", { ...featuredTheatres[0], id: -1 }],
+        ["missing name", { ...featuredTheatres[0], name: "" }],
+        ["missing city", { ...featuredTheatres[0], city: "" }],
+        ["missing address", { ...featuredTheatres[0], address: "" }],
+    ]) {
+        test(`Rejects theatre data with ${scenario}`, async ({ page }) => {
+            await mockFeaturedMovies(page);
+            await mockTheatres(page, [invalidTheatre]);
+
+            await page.goto("/");
+
+            await expect(page.getByRole("alert")).toHaveText(
+                "Could not load theatres. Please try again later.",
+            );
+
+            await expect(page.locator(".cinema-card")).toHaveCount(0);
+        });
+    }
 });

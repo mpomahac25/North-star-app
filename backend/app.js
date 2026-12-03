@@ -16,6 +16,7 @@ import {
   getUpcomingMovieScreenings,
   getStoredMovieByImdbId,
   getMovieList,
+  getTheatres,
   MovieCatalogError,
 } from "./services/movieCatalogService.js";
 
@@ -267,6 +268,20 @@ app.get("/api/movies/:id/screenings", async (req, res) => {
   }
 });
 
+app.get("/api/theatres", async (req, res) => {
+  try {
+    const theatres = await getTheatres();
+    return res.json(theatres);
+  } catch (error) {
+    console.error("Could not load theatres from PostgreSQL:", error);
+    return res.status(500).json({
+      error: {
+        code: "THEATRES_READ_FAILED",
+        message: "Could not load theatres from the database.",
+      },
+    });
+  }
+});
 
 // --- ADMIN DASHBOARD ROUTES ---
 
