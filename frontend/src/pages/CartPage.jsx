@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+
 import {
   ArrowRight,
   ArrowUpRight,
@@ -8,13 +9,18 @@ import {
   Ticket,
   Trash2,
 } from "lucide-react";
+
 import { Link, useLocation } from "react-router-dom";
 import { fetchMovieScreenings } from "../api";
+
 import {
   loadCartItems,
   normalizeCartItems,
   saveCartItems,
 } from "../utils/cartStorage";
+
+import { formatSeatSummary } from "../utils/seatMapLayout";
+
 import "./CartPage.css";
 
 const SERVICE_FEE_CENTS = 99;
@@ -25,19 +31,6 @@ const euro = new Intl.NumberFormat("fi-FI", {
 
 function formatCurrency(cents) {
   return euro.format(cents / 100);
-}
-
-function formatSeats(seats) {
-  const groupedSeats = new Map();
-  for (const seat of seats) {
-    const rowSeats = groupedSeats.get(seat.row) || [];
-    rowSeats.push(seat.number);
-    groupedSeats.set(seat.row, rowSeats);
-  }
-
-  return [...groupedSeats.entries()]
-    .map(([row, numbers]) => `Row ${row} · Seats ${numbers.join(", ")}`)
-    .join(" · ");
 }
 
 function CartItem({ item, onRemove }) {
@@ -73,7 +66,7 @@ function CartItem({ item, onRemove }) {
           )}
         </p>
         <p className="cart-item-seats">
-          {formatSeats(item.seats)} · {item.seats.length} tickets
+          {formatSeatSummary(item.seats)} · {item.seats.length} tickets
         </p>
         <div className="cart-item-actions">
           <Link

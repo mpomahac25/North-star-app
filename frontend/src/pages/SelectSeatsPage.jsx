@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+
 import {
   useLocation,
   useNavigate,
   useParams,
   useSearchParams,
 } from "react-router-dom";
+
 import {
   AlertTriangle,
   ArrowLeft,
@@ -15,19 +17,18 @@ import {
   Plus,
   Sparkles,
 } from "lucide-react";
+
 import {
-  fetchMovieDetails,
-  fetchMovieScreenings,
-  fetchScreeningSeats,
+    fetchMovieDetails,
+    fetchMovieScreenings,
 } from "../api";
+
 import {
-  evaluateRowSeatStates,
-  generateSeatRows,
-  getSeatKey,
-  hasIsolatedEmptySeats,
-  resolveRoomCapacity,
-  suggestSeatBlock,
+    getSeatKey,
+    formatSeatLabel,
 } from "../utils/seatMapLayout";
+
+import { useSeatSelection } from "../utils/useSeatSelection";
 import { addCartItem, loadCartItems } from "../utils/cartStorage";
 import "./SelectSeatsPage.css";
 
@@ -69,47 +70,6 @@ function getDateKey(isoString) {
   return date.toLocaleDateString("en-CA", { timeZone: "Europe/Helsinki" });
 }
 
-function restoreAvailableSeats(savedSeats, capacity, unavailableSeats) {
-  const validSeatKeys = new Set(
-    generateSeatRows(capacity).flatMap((row) =>
-      row.displaySeats.map((seat) => getSeatKey(seat.row, seat.number)),
-    ),
-  );
-  const unavailableSeatKeys = new Set(
-    [{ row: 1, number: 1 }, ...unavailableSeats]
-      .filter(
-        (seat) =>
-          Number.isSafeInteger(seat?.row) && Number.isSafeInteger(seat?.number),
-      )
-      .map((seat) => getSeatKey(seat.row, seat.number)),
-  );
-  const restored = [];
-  const restoredKeys = new Set();
-
-  for (const seat of savedSeats) {
-    if (
-      !Number.isSafeInteger(seat?.row) ||
-      !Number.isSafeInteger(seat?.number)
-    ) {
-      continue;
-    }
-
-    const key = getSeatKey(seat.row, seat.number);
-    if (
-      !validSeatKeys.has(key) ||
-      unavailableSeatKeys.has(key) ||
-      restoredKeys.has(key)
-    ) {
-      continue;
-    }
-
-    restored.push({ row: seat.row, number: seat.number });
-    restoredKeys.add(key);
-  }
-
-  return restored;
-}
-
 export default function SelectSeatsPage() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -139,14 +99,6 @@ export default function SelectSeatsPage() {
     String(initialScreeningId),
   );
 
-  const [roomCapacity, setRoomCapacity] = useState(100);
-  const [occupiedSeats, setOccupiedSeats] = useState([]);
-  const [reservedSeats, setReservedSeats] = useState([{ row: 1, number: 1 }]);
-  const [isLoadingSeats, setIsLoadingSeats] = useState(false);
-  const [seatsError, setSeatsError] = useState("");
-
-  const [selectedSeats, setSelectedSeats] = useState([]);
-  const [isolatedWarningMessage, setIsolatedWarningMessage] = useState("");
   const [submitError, setSubmitError] = useState("");
 
   // Load movie metadata and upcoming screenings
@@ -203,6 +155,42 @@ export default function SelectSeatsPage() {
     );
   }, [screenings, selectedScreeningId]);
 
+  const {
+    availability,
+    selectedSeats,
+    isLoadingSeats,
+    seatsError,
+    seatNotice,
+    showSeatMap,
+    canSelectSeats,
+    toggleSeat,
+    suggestSeats,
+    retrySeats,
+  } = useSeatSelection(
+    activeScreening?.id,
+    pendingSeatSelectionRef,
+  );
+
+  const roomCapacity = availability?.capacity ?? null;
+
+  const evaluatedRows = (availability?.seatRows ?? []).map(
+    (row) => ({
+      rowNumber: row.rowNumber,
+      seats: row.displaySeats,
+    }),
+  );
+
+  const wheelchairSpaces = availability?.wheelchairSpaces ?? [];
+
+  const hasGapWarning =
+    availability?.hasIsolatedSeatWarning ?? false;
+
+  const regularSelectedCount = selectedSeats.filter(
+    (seat) => seat.row !== 0,
+  ).length;
+
+  const suggestionLimit = Math.min(10, roomCapacity ?? 0);
+
   // Filter dropdown options cleanly
   const cinemaOptions = useMemo(() => {
     const seen = new Set();
@@ -250,143 +238,6 @@ export default function SelectSeatsPage() {
     [screeningsForCinema, activeDateKey],
   );
 
-  // Fetch occupied seats whenever the active screening changes
-  useEffect(() => {
-    if (!activeScreening?.id) return;
-    let cancelled = false;
-
-    async function loadSeats() {
-      setIsLoadingSeats(true);
-      setSeatsError("");
-      setSelectedSeats([]);
-      setIsolatedWarningMessage("");
-      setSubmitError("");
-
-      const fallbackCap = resolveRoomCapacity(activeScreening);
-
-      try {
-        const seatData = await fetchScreeningSeats(
-          activeScreening.id,
-          fallbackCap,
-        );
-        if (cancelled) return;
-
-        const resolvedCap = resolveRoomCapacity({
-          ...activeScreening,
-          capacity: seatData?.capacity,
-        });
-        const unavailableSeats = [
-          ...(Array.isArray(seatData?.occupiedSeats)
-            ? seatData.occupiedSeats
-            : []),
-          ...(Array.isArray(seatData?.reservedSeats)
-            ? seatData.reservedSeats
-            : []),
-        ];
-
-        setRoomCapacity(resolvedCap);
-        setOccupiedSeats(
-          Array.isArray(seatData?.occupiedSeats) ? seatData.occupiedSeats : [],
-        );
-        setReservedSeats(
-          Array.isArray(seatData?.reservedSeats) &&
-            seatData.reservedSeats.length > 0
-            ? seatData.reservedSeats
-            : [{ row: 1, number: 1 }],
-        );
-
-        const pendingSelection = pendingSeatSelectionRef.current;
-        if (pendingSelection?.screeningId === String(activeScreening.id)) {
-          pendingSeatSelectionRef.current = null;
-          const restoredSeats = restoreAvailableSeats(
-            pendingSelection.seats,
-            resolvedCap,
-            unavailableSeats,
-          );
-          setSelectedSeats(restoredSeats);
-          if (restoredSeats.length < pendingSelection.seats.length) {
-            setSubmitError(
-              "Some previously selected seats are no longer available. Please review your selection.",
-            );
-          }
-        }
-      } catch (error) {
-        if (!cancelled) {
-          setSeatsError(error.message || "Could not load seat map.");
-          setRoomCapacity(fallbackCap);
-          setOccupiedSeats([]);
-          setReservedSeats([{ row: 1, number: 1 }]);
-
-          const pendingSelection = pendingSeatSelectionRef.current;
-          if (pendingSelection?.screeningId === String(activeScreening.id)) {
-            pendingSeatSelectionRef.current = null;
-            const restoredSeats = restoreAvailableSeats(
-              pendingSelection.seats,
-              fallbackCap,
-              [],
-            );
-            setSelectedSeats(restoredSeats);
-          }
-        }
-      } finally {
-        if (!cancelled) {
-          setIsLoadingSeats(false);
-        }
-      }
-    }
-
-    loadSeats();
-    return () => {
-      cancelled = true;
-    };
-  }, [activeScreening]);
-
-  const occupiedSet = useMemo(() => {
-    const set = new Set(["1:1"]);
-    for (const seat of reservedSeats) {
-      if (seat?.row && seat?.number) {
-        set.add(getSeatKey(seat.row, seat.number));
-      }
-    }
-    for (const seat of occupiedSeats) {
-      if (seat?.row && seat?.number) {
-        set.add(getSeatKey(seat.row, seat.number));
-      }
-    }
-    return set;
-  }, [occupiedSeats, reservedSeats]);
-
-  const selectedSet = useMemo(() => {
-    const set = new Set();
-    for (const seat of selectedSeats) {
-      set.add(getSeatKey(seat.row, seat.number));
-    }
-    return set;
-  }, [selectedSeats]);
-
-  const seatRows = useMemo(
-    () => generateSeatRows(roomCapacity),
-    [roomCapacity],
-  );
-
-  const evaluatedRows = useMemo(
-    () =>
-      seatRows.map((row) => ({
-        rowNumber: row.rowNumber,
-        seats: evaluateRowSeatStates(
-          row.displaySeats,
-          occupiedSet,
-          selectedSet,
-        ),
-      })),
-    [seatRows, occupiedSet, selectedSet],
-  );
-
-  const hasGapWarning = useMemo(
-    () => hasIsolatedEmptySeats(seatRows, occupiedSet, selectedSet),
-    [seatRows, occupiedSet, selectedSet],
-  );
-
   function handleCinemaChange(nextCinema) {
     const match = screenings.find(
       (s) => (s.theatreName || `${s.city} Cinema`) === nextCinema,
@@ -406,67 +257,13 @@ export default function SelectSeatsPage() {
   }
 
   function handleToggleSeat(seat) {
-    if (seat.status === "owner" || seat.status === "occupied") {
-      return;
-    }
-
     setSubmitError("");
-    const key = getSeatKey(seat.row, seat.number);
-    const alreadySelected = selectedSet.has(key);
-
-    let nextSelection;
-    if (alreadySelected) {
-      nextSelection = selectedSeats.filter(
-        (item) => !(item.row === seat.row && item.number === seat.number),
-      );
-    } else {
-      if (seat.status === "isolated-warning") {
-        setIsolatedWarningMessage(
-          "Note: This selection may leave a single empty seat isolated. You can still proceed.",
-        );
-      }
-      nextSelection = [
-        ...selectedSeats,
-        { row: seat.row, number: seat.number },
-      ];
-    }
-
-    setSelectedSeats(nextSelection);
-
-    const nextSet = new Set(
-      nextSelection.map((item) => getSeatKey(item.row, item.number)),
-    );
-    if (
-      !hasIsolatedEmptySeats(seatRows, occupiedSet, nextSet) &&
-      seat.status !== "isolated-warning"
-    ) {
-      setIsolatedWarningMessage("");
-    }
+    return toggleSeat(seat);
   }
 
   function handleTicketStepper(delta) {
-    const targetCount = Math.max(0, Math.min(10, selectedSeats.length + delta));
     setSubmitError("");
-
-    if (targetCount === 0) {
-      setSelectedSeats([]);
-      setIsolatedWarningMessage("");
-      return;
-    }
-
-    const suggested = suggestSeatBlock(seatRows, occupiedSet, targetCount);
-    setSelectedSeats(suggested);
-
-    const nextSet = new Set(
-      suggested.map((item) => getSeatKey(item.row, item.number)),
-    );
-    if (hasIsolatedEmptySeats(seatRows, occupiedSet, nextSet)) {
-      setIsolatedWarningMessage(
-        "Note: Suggested seats leave a single empty seat isolated. You can adjust them manually.",
-      );
-    } else {
-      setIsolatedWarningMessage("");
-    }
+    return suggestSeats(delta);
   }
 
   const sortedSelectedSeats = useMemo(
@@ -485,6 +282,13 @@ export default function SelectSeatsPage() {
 
   function handleProceedToCart(event) {
     if (event) event.preventDefault();
+
+    if (!canSelectSeats) {
+        setSubmitError(
+            "Seat availability could not be verified. Please reload the seat map."
+        );
+        return;
+    }
 
     if (!activeScreening) {
       setSubmitError("Please select an available screening first.");
@@ -522,7 +326,11 @@ export default function SelectSeatsPage() {
   }
 
   const roomLabel =
-    roomCapacity === 200 ? "Large room · 200 seats" : "Small room · 100 seats";
+    roomCapacity === null ? "Seat map"
+      : roomCapacity <= 50 ? `Tiny room · ${roomCapacity} seats`
+        : roomCapacity <= 100 ? `Small room · ${roomCapacity} seats`
+          : roomCapacity <= 200 ? `Large room · ${roomCapacity} seats`
+            : `Huge room · ${roomCapacity} seats`;
 
   // SVG dimensions calculated cleanly for 10x10 and 10x20 rooms
   const seatSize = 26;
@@ -705,25 +513,35 @@ export default function SelectSeatsPage() {
                       className="seats-stepper"
                       role="group"
                       aria-label="Suggest seat count"
+                      title="Suggest regular seats. Select wheelchair spaces separately."
                     >
                       <button
                         type="button"
                         className="seats-stepper-btn"
                         onClick={() => handleTicketStepper(-1)}
-                        disabled={sortedSelectedSeats.length === 0}
+                        disabled={
+                          !canSelectSeats ||
+                          regularSelectedCount === 0 ||
+                          regularSelectedCount > suggestionLimit
+                        }
                         aria-label="Decrease ticket count"
                       >
                         <Minus size={14} />
                       </button>
+
                       <span className="seats-stepper-count">
                         <Sparkles size={12} />
-                        {sortedSelectedSeats.length || 1}
+                        {regularSelectedCount}
                       </span>
+
                       <button
                         type="button"
                         className="seats-stepper-btn"
                         onClick={() => handleTicketStepper(1)}
-                        disabled={sortedSelectedSeats.length >= 10}
+                        disabled={
+                          !canSelectSeats ||
+                          regularSelectedCount >= suggestionLimit
+                        }
                         aria-label="Increase ticket count"
                       >
                         <Plus size={14} />
@@ -734,17 +552,27 @@ export default function SelectSeatsPage() {
 
                 {isLoadingSeats && (
                   <p role="status" className="seats-status-msg">
-                    Loading seats...
+                    {showSeatMap
+                      ? "Checking seat availability..."
+                      : "Loading seats..."}
                   </p>
                 )}
 
                 {seatsError && (
-                  <p role="alert" className="seats-inline-error">
-                    {seatsError}
-                  </p>
+                  <div role="alert" className="seats-inline-error">
+                    <p>{seatsError}</p>
+                    <button
+                      type="button"
+                      className="seats-secondary-btn"
+                      onClick={retrySeats}
+                    >
+                      Retry loading seats
+                    </button>
+                  </div>
                 )}
 
-                {/* Interactive SVG Seating Map: Back Doors at Top, Screen at Bottom near Row 1 */}
+              {/* Interactive SVG Seating Map: Back Doors at Top, Screen at Bottom near Row 1 */}
+              {showSeatMap && (
                 <div className="seats-svg-wrapper">
                   <svg
                     viewBox={`0 0 ${svgWidth} ${svgHeight}`}
@@ -824,6 +652,7 @@ export default function SelectSeatsPage() {
                           {row.seats.map((seat, colIdx) => {
                             const x = gridLeft + colIdx * (seatSize + seatGap);
                             const isDisabled =
+                              !canSelectSeats ||
                               seat.status === "owner" ||
                               seat.status === "occupied";
                             const isSelected = seat.status === "selected";
@@ -887,6 +716,39 @@ export default function SelectSeatsPage() {
                     </text>
                   </svg>
                 </div>
+                )}
+
+                {showSeatMap && wheelchairSpaces.length > 0 && (
+                  <section
+                    className="seats-wheelchair-section"
+                    aria-label="Wheelchair spaces"
+                  >
+                    <h3>Wheelchair spaces</h3>
+
+                    <div className="seats-wheelchair-grid">
+                      {wheelchairSpaces.map((seat) => (
+                        <button
+                          key={getSeatKey(seat.row, seat.number)}
+                          type="button"
+                          className={`seats-wheelchair-space seats-wheelchair-space--${seat.status}`}
+                          aria-label={`Wheelchair space ${formatSeatLabel(seat)} (${seat.status})`}
+                          aria-pressed={seat.status === "selected"}
+                          disabled={
+                            !canSelectSeats ||
+                            seat.status === "occupied"
+                          }
+                          onClick={() => handleToggleSeat(seat)}
+                        >
+                          {formatSeatLabel(seat)}
+                        </button>
+                      ))}
+                    </div>
+
+                    <p className="seats-helper-note">
+                      Select wheelchair spaces separately from regular seating.
+                    </p>
+                  </section>
+                )}
 
                 {/* Color Legend */}
                 <div className="seats-legend" aria-label="Seat status legend">
@@ -916,7 +778,7 @@ export default function SelectSeatsPage() {
                   permanently reserved for the cinema owner.
                 </p>
 
-                {(hasGapWarning || isolatedWarningMessage) && (
+                {hasGapWarning && (
                   <div
                     className="seats-warning-banner"
                     role="status"
@@ -924,8 +786,8 @@ export default function SelectSeatsPage() {
                   >
                     <AlertTriangle size={16} />
                     <span>
-                      {isolatedWarningMessage ||
-                        "Heads up: your selection leaves a single empty seat isolated. You can still continue."}
+                      Heads up: your selection leaves a single empty seat isolated.
+                      You can still continue.
                     </span>
                   </div>
                 )}
@@ -1039,7 +901,7 @@ export default function SelectSeatsPage() {
                           key={getSeatKey(s.row, s.number)}
                           className="seats-chip"
                         >
-                          {s.number}
+                          {formatSeatLabel(s)}
                         </span>
                       ))}
                     </div>
@@ -1065,16 +927,16 @@ export default function SelectSeatsPage() {
                   <span className="seats-total-value">{totalFormatted}</span>
                 </div>
 
-                {submitError && (
+                {(submitError || seatNotice) && (
                   <div role="alert" className="seats-inline-error">
-                    {submitError}
+                    {submitError || seatNotice}
                   </div>
                 )}
 
                 <button
                   type="button"
                   className="seats-primary-btn"
-                  disabled={sortedSelectedSeats.length === 0}
+                  disabled={!canSelectSeats || sortedSelectedSeats.length === 0}
                   onClick={handleProceedToCart}
                 >
                   <span>{`Proceed to cart · ${totalFormatted}`}</span>
@@ -1082,8 +944,8 @@ export default function SelectSeatsPage() {
                 </button>
 
                 <p className="seats-footnote">
-                  Your selection is saved in this browser session. Seats are not
-                  reserved until checkout is implemented.
+                    Your selection is saved in this browser session.
+                    Seats are not reserved until checkout.
                 </p>
               </aside>
             </div>

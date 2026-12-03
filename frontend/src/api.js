@@ -177,22 +177,30 @@ const MOCK_SCHEDULED_SCREENINGS = [
 ];
 
 async function apiRequest(url, options = {}) {
-  const response = await fetch(url, {
-    credentials: "same-origin",
-    headers: {
-      "Content-Type": "application/json",
-      ...(options.headers || {}),
-    },
-    ...options,
-  });
+    const response = await fetch(url, {
+        credentials: "same-origin",
+        ...options,
+        headers: {
+            "Content-Type": "application/json",
+            ...(options.headers || {}),
+        },
+    });
 
-  const data = await response.json().catch(() => ({}));
+    const data = await response.json().catch(() => ({}));
 
-  if (!response.ok) {
-    throw new Error(data.error?.message || data.error || "Request failed.");
-  }
+    if (!response.ok) {
+        const error = new Error(
+            data.error?.message ||
+            (typeof data.error === "string" ? data.error : "Request failed.")
+        );
 
-  return data;
+        error.status = response.status;
+        error.code = data.error?.code;
+
+        throw error;
+    }
+
+    return data;
 }
 
 function getDateKeyFromIso(isoDate) {
@@ -248,8 +256,30 @@ export async function fetchMovieScreenings(movieId) {
   return apiRequest(`/api/movies/${encodeURIComponent(movieId)}/screenings`);
 }
 
-export async function fetchScreeningSeats(screeningId) {
-  return apiRequest(`/api/screenings/${encodeURIComponent(screeningId)}/seats`);
+export async function fetchScreeningSeats(
+    screeningId,
+    ticketCount = 1,
+    signal,
+) {
+    return apiRequest(
+        `/api/screenings/${encodeURIComponent(screeningId)}/seats?ticketCount=${ticketCount}`,
+        { signal },
+    );
+}
+
+export async function analyzeScreeningSeats(
+    screeningId,
+    selectedSeats,
+    signal,
+) {
+    return apiRequest(
+        `/api/screenings/${encodeURIComponent(screeningId)}/seats/analyze`,
+        {
+            method: "POST",
+            body: JSON.stringify({ selectedSeats }),
+            signal,
+        },
+    );
 }
 
 export async function fetchCurrentUser() {

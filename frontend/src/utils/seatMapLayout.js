@@ -1,174 +1,155 @@
-// Pure helpers for Rio Cinema SVG seat map layout and isolated-seat rules
+﻿const SEAT_STATUSES = new Set([
+    "available",
+    "occupied",
+    "owner",
+    "selected",
+    "isolated-warning",
+]);
 
 export function getSeatKey(row, number) {
     return `${row}:${number}`;
 }
 
-export function resolveRoomCapacity(screening) {
-    if (Number.isSafeInteger(screening?.capacity) && screening.capacity > 0) {
-        return screening.capacity >= 200 ? 200 : 100;
-    }
-
-    const roomLabel = String(screening?.roomName || "");
-    if (/room\s*2|large|200/i.test(roomLabel)) {
-        return 200;
-    }
-
-    return 100;
+function getAllSeats(availability) {
+    return [
+        ...availability.seatRows.flatMap((row) => row.displaySeats),
+        ...availability.wheelchairSpaces,
+    ];
 }
 
-// Builds rows from Row 1 (nearest the screen) up to Row 10 or Row 21, skipping Row 13 and Seat 13
-export function generateSeatRows(capacity = 100) {
-    const totalLogicalRows = capacity === 200 ? 20 : 10;
-    const seatsPerRow = 10;
-    const rowsFromFront = [];
-    let nextSeatNumber = 1;
+export function validateSeatAvailability(data, screeningId) {
+    if (
+        String(data?.screeningId) !== String(screeningId) ||
+        !Number.isSafeInteger(data.capacity) ||
+        data.capacity < 1 ||
+        !Array.isArray(data.seatRows) ||
+        !Array.isArray(data.occupiedSeats) ||
+        !Array.isArray(data.reservedSeats) ||
+        !Number.isSafeInteger(data.wheelchairCapacity) ||
+        data.wheelchairCapacity < 0 ||
+        !Array.isArray(data.wheelchairSpaces) ||
+        data.wheelchairSpaces.length !== data.wheelchairCapacity ||
+        data.totalCapacity !== data.capacity + data.wheelchairCapacity ||
+        !Array.isArray(data.suggestedSeats) ||
+        typeof data.hasIsolatedSeatWarning !== "boolean"
+    ) {
+        throw new Error("Invalid seat availability response.");
+    }
 
-    for (let logicalIndex = 0; logicalIndex < totalLogicalRows; logicalIndex += 1) {
-        const rowNumber = logicalIndex < 12 ? logicalIndex + 1 : logicalIndex + 2;
-        const rowSeats = [];
+    const keys = new Set();
+    const rowNumbers = new Set();
+    let regularSeatCount = 0;
 
-        for (let seatIndex = 0; seatIndex < seatsPerRow; seatIndex += 1) {
-            if (nextSeatNumber === 13) {
-                nextSeatNumber += 1;
-            }
-
-            const seatNumber = nextSeatNumber;
-            nextSeatNumber += 1;
-
-            rowSeats.push({
-                row: rowNumber,
-                number: seatNumber,
-                isOwner: rowNumber === 1 && seatNumber === 1,
-            });
+    function validateSeat(seat, expectedRow) {
+        if (
+            seat?.row !== expectedRow ||
+            !Number.isSafeInteger(seat.number) ||
+            seat.number < 1 ||
+            !SEAT_STATUSES.has(seat.status)
+        ) {
+            throw new Error("Invalid seat availability response.");
         }
 
-        // Snake pattern: odd logical rows go left-to-right, even logical rows go right-to-left
-        const displaySeats = logicalIndex % 2 === 0 ? rowSeats : [...rowSeats].reverse();
-
-        rowsFromFront.push({
-            rowNumber,
-            displaySeats,
-        });
-    }
-
-    // Reverse row order so the back entrance sits at the top and Row 1 sits at the bottom near the screen
-    return [...rowsFromFront].reverse();
-}
-
-// Computes visual status for every seat in a row
-export function evaluateRowSeatStates(displaySeats, occupiedSet, selectedSet) {
-    const baseStates = displaySeats.map((seat) => {
         const key = getSeatKey(seat.row, seat.number);
-        if (seat.isOwner) return "owner";
-        if (occupiedSet.has(key)) return "occupied";
-        if (selectedSet.has(key)) return "selected";
-        return "available";
-    });
 
-    const isTaken = (index) => {
-        if (index < 0 || index >= baseStates.length) {
-            return true;
-        }
-        return baseStates[index] !== "available";
-    };
-
-    return displaySeats.map((seat, index) => {
-        const base = baseStates[index];
-        if (base !== "available") {
-            return { ...seat, status: base };
+        if (keys.has(key)) {
+            throw new Error("Invalid seat availability response.");
         }
 
-        const alreadyIsolated = isTaken(index - 1) && isTaken(index + 1);
-        const wouldIsolateLeft = !isTaken(index - 1) && isTaken(index - 2);
-        const wouldIsolateRight = !isTaken(index + 1) && isTaken(index + 2);
+        keys.add(key);
+    }
 
-        return {
-            ...seat,
-            status:
-                alreadyIsolated || wouldIsolateLeft || wouldIsolateRight
-                    ? "isolated-warning"
-                    : "available",
-        };
-    });
+    for (const row of data.seatRows) {
+        if (
+            !Number.isSafeInteger(row?.rowNumber) ||
+            row.rowNumber < 1 ||
+            rowNumbers.has(row.rowNumber) ||
+            !Array.isArray(row.displaySeats) ||
+            row.displaySeats.length === 0 ||
+            row.displaySeats.length > 10
+        ) {
+            throw new Error("Invalid seat availability response.");
+        }
+
+        rowNumbers.add(row.rowNumber);
+
+        for (const seat of row.displaySeats) {
+            validateSeat(seat, row.rowNumber);
+            regularSeatCount++;
+        }
+    }
+
+    for (const seat of data.wheelchairSpaces) {
+        validateSeat(seat, 0);
+    }
+
+    if (regularSeatCount !== data.capacity) {
+        throw new Error("Invalid seat availability response.");
+    }
+
+    return data;
 }
 
-// Checks whether the current selection leaves any single empty seat trapped
-export function hasIsolatedEmptySeats(rows, occupiedSet, selectedSet) {
-    for (const row of rows) {
-        const states = row.displaySeats.map((seat) => {
-            const key = getSeatKey(seat.row, seat.number);
-            if (seat.isOwner || occupiedSet.has(key) || selectedSet.has(key)) {
-                return "taken";
-            }
-            return "free";
+export function getSelectedSeats(availability) {
+    if (!availability) return [];
+
+    return getAllSeats(availability)
+        .filter((seat) => seat.status === "selected")
+        .map(({ row, number }) => ({ row, number }));
+}
+
+export function restoreAvailableSeats(savedSeats, availability) {
+    const availableKeys = new Set(
+        getAllSeats(availability)
+            .filter(
+                (seat) =>
+                    seat.status !== "occupied" &&
+                    seat.status !== "owner",
+            )
+            .map((seat) => getSeatKey(seat.row, seat.number)),
+    );
+
+    const restored = [];
+
+    for (const seat of savedSeats) {
+        const key = getSeatKey(seat.row, seat.number);
+
+        if (!availableKeys.has(key)) continue;
+
+        restored.push({
+            row: seat.row,
+            number: seat.number,
         });
 
-        for (let i = 0; i < states.length; i += 1) {
-            if (states[i] === "free") {
-                const leftTaken = i === 0 || states[i - 1] === "taken";
-                const rightTaken = i === states.length - 1 || states[i + 1] === "taken";
-                if (leftTaken && rightTaken) {
-                    return true;
-                }
-            }
-        }
+        availableKeys.delete(key);
     }
 
-    return false;
+    return restored;
 }
 
-// Suggests a contiguous block of available seats near the center rows
-export function suggestSeatBlock(rows, occupiedSet, ticketCount) {
-    const count = Math.max(1, Math.min(10, Number(ticketCount) || 1));
-    const orderedRows = [...rows].sort((a, b) => {
-        const targetRow = 5;
-        return Math.abs(a.rowNumber - targetRow) - Math.abs(b.rowNumber - targetRow);
-    });
+export function formatSeatLabel(seat) {
+    return seat.row === 0
+        ? `W${seat.number}`
+        : String(seat.number);
+}
 
-    let fallbackBlock = null;
+export function formatSeatSummary(seats) {
+    if (typeof seats === "string") return seats;
+    if (!Array.isArray(seats)) return "";
 
-    for (const row of orderedRows) {
-        const seats = row.displaySeats;
-        const isFree = (idx) => {
-            if (idx < 0 || idx >= seats.length) return false;
-            const seat = seats[idx];
-            return !seat.isOwner && !occupiedSet.has(getSeatKey(seat.row, seat.number));
-        };
+    const groupedSeats = new Map();
 
-        // Prefer middle columns first
-        const candidateStarts = [3, 4, 2, 5, 1, 6, 0, 7, 8, 9].filter(
-            (start) => start + count <= seats.length,
-        );
-
-        for (const start of candidateStarts) {
-            let allFree = true;
-            for (let offset = 0; offset < count; offset += 1) {
-                if (!isFree(start + offset)) {
-                    allFree = false;
-                    break;
-                }
-            }
-
-            if (!allFree) continue;
-
-            const block = seats
-                .slice(start, start + count)
-                .map((seat) => ({ row: seat.row, number: seat.number }));
-
-            if (!fallbackBlock) {
-                fallbackBlock = block;
-            }
-
-            // Check if this block avoids leaving a 1-seat gap on either side
-            const leavesLeftGap = isFree(start - 1) && !isFree(start - 2);
-            const leavesRightGap = isFree(start + count) && !isFree(start + count + 1);
-
-            if (!leavesLeftGap && !leavesRightGap) {
-                return block;
-            }
-        }
+    for (const seat of seats) {
+        const numbers = groupedSeats.get(seat.row) || [];
+        numbers.push(seat.number);
+        groupedSeats.set(seat.row, numbers);
     }
 
-    return fallbackBlock || [];
+    return [...groupedSeats.entries()]
+        .map(([row, numbers]) =>
+            row === 0
+                ? `Wheelchair spaces ${numbers.map((n) => `W${n}`).join(", ")}`
+                : `Row ${row} · Seats ${numbers.join(", ")}`,
+        )
+        .join(" · ");
 }

@@ -1,72 +1,120 @@
 import {
-    evaluateRowSeatStates,
-    generateSeatRows,
-    getSeatKey,
-    hasIsolatedEmptySeats,
-    resolveRoomCapacity,
-    suggestSeatBlock,
+    formatSeatLabel,
+    formatSeatSummary,
+    getSelectedSeats,
+    restoreAvailableSeats,
+    validateSeatAvailability,
 } from "../../src/utils/seatMapLayout.js";
 
-describe("seatMapLayout utilities", () => {
-    test("builds 10x10 grid for 100 seats with Row 1 at the bottom and skips seat 13", () => {
-        const rows = generateSeatRows(100);
-        expect(rows).toHaveLength(10);
+import {
+    normalizeCartItem,
+} from "../../src/utils/cartStorage.js";
 
-        // Top row is Row 10, bottom row (nearest screen) is Row 1
-        expect(rows[0].rowNumber).toBe(10);
-        expect(rows[rows.length - 1].rowNumber).toBe(1);
+import {
+    analyzeSeatMap,
+} from "../../../services/booking/services/bookingRules.js";
 
-        const row1 = rows[rows.length - 1].displaySeats;
-        expect(row1.map((s) => s.number)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
-        expect(row1[0].isOwner).toBe(true);
+function createAvailability(options = {}) {
+    const details = {
+        capacity: 100,
+        occupiedSeats: [],
+        selectedSeats: [],
+        ...options,
+    };
 
-        const row2 = rows[rows.length - 2].displaySeats;
-        expect(row2.map((s) => s.number)).toEqual([21, 20, 19, 18, 17, 16, 15, 14, 12, 11]);
+    return {
+        screeningId: 10,
+        capacity: details.capacity,
+        occupiedSeats: details.occupiedSeats,
+        ...analyzeSeatMap(details),
+    };
+}
+
+describe("Backend seating layout integration", () => {
+    test.each([100, 105, 200])(
+        "accepts a backend layout containing %i seats",
+        (capacity) => {
+            const data = createAvailability({ capacity });
+
+            expect(validateSeatAvailability(data, 10)).toBe(data);
+        },
+    );
+
+    test("rejects a response belonging to another screening", () => {
+        expect(() =>
+            validateSeatAvailability(createAvailability(), 20),
+        ).toThrow("Invalid seat availability response.");
     });
 
-    test("builds 200-seat room skipping Row 13 and Seat 13 up to Seat 201", () => {
-        const rows = generateSeatRows(200);
-        expect(rows).toHaveLength(20);
+    test("rejects incomplete layout data", () => {
+        const data = createAvailability();
+        delete data.seatRows;
 
-        const rowNumbers = rows.map((r) => r.rowNumber);
-        expect(rowNumbers).not.toContain(13);
-        expect(rowNumbers[0]).toBe(21);
-        expect(rows[0].displaySeats[0].number).toBe(201);
+        expect(() =>
+            validateSeatAvailability(data, 10),
+        ).toThrow("Invalid seat availability response.");
     });
 
-    test("marks seats that would isolate a single empty seat as isolated-warning", () => {
-        const rows = generateSeatRows(100);
-        const row1 = rows[rows.length - 1].displaySeats;
-        const evaluated = evaluateRowSeatStates(row1, new Set(["1:1"]), new Set());
+    test("restores regular seats and wheelchair spaces", () => {
+        const data = createAvailability({
+            occupiedSeats: [
+                { row: 3, number: 25 },
+                { row: 0, number: 2 },
+            ],
+        });
 
-        // Seat 1 is owner; Seat 2 is green; Seat 3 is yellow because picking it traps Seat 2
-        expect(evaluated[0].status).toBe("owner");
-        expect(evaluated[1].status).toBe("available");
-        expect(evaluated[2].status).toBe("isolated-warning");
-        expect(evaluated[8].status).toBe("isolated-warning");
+        expect(
+            restoreAvailableSeats(
+                [
+                    { row: 1, number: 1 },
+                    { row: 3, number: 25 },
+                    { row: 3, number: 26 },
+                    { row: 0, number: 1 },
+                    { row: 0, number: 2 },
+                ],
+                data,
+            ),
+        ).toEqual([
+            { row: 3, number: 26 },
+            { row: 0, number: 1 },
+        ]);
     });
 
-    test("detects isolated empty seats without blocking selection", () => {
-        const rows = generateSeatRows(100);
-        const occupied = new Set(["1:1"]);
-        const selected = new Set([getSeatKey(1, 3)]);
+    test("reads the selection from backend seat statuses", () => {
+        const data = createAvailability({
+            selectedSeats: [
+                { row: 3, number: 25 },
+                { row: 0, number: 1 },
+            ],
+        });
 
-        expect(hasIsolatedEmptySeats(rows, occupied, selected)).toBe(true);
+        expect(getSelectedSeats(data)).toEqual([
+            { row: 3, number: 25 },
+            { row: 0, number: 1 },
+        ]);
     });
 
-    test("suggests contiguous seat block avoiding isolated gaps", () => {
-        const rows = generateSeatRows(100);
-        const block = suggestSeatBlock(rows, new Set(["1:1"]), 3);
+    test("formats wheelchair spaces separately", () => {
+        expect(formatSeatLabel({ row: 0, number: 1 }))
+            .toBe("W1");
 
-        expect(block).toHaveLength(3);
-        expect(block[0].row).toBe(block[1].row);
-        expect(block[1].row).toBe(block[2].row);
+        expect(formatSeatSummary([
+            { row: 3, number: 25 },
+            { row: 0, number: 1 },
+        ])).toBe("Row 3 · Seats 25 · Wheelchair spaces W1");
     });
 
-    test("normalizes room capacity to 100 or 200", () => {
-        expect(resolveRoomCapacity({ capacity: 100 })).toBe(100);
-        expect(resolveRoomCapacity({ capacity: 200 })).toBe(200);
-        expect(resolveRoomCapacity({ capacity: 150 })).toBe(100);
-        expect(resolveRoomCapacity({ roomName: "Room 2" })).toBe(200);
+    test("preserves wheelchair spaces in normalized cart items", () => {
+        const item = normalizeCartItem({
+            screeningId: 10,
+            movieId: 1,
+            movieTitle: "Test Movie",
+            seats: [{ row: 0, number: 1 }],
+            priceCents: 1300,
+        });
+
+        expect(item.seats).toEqual([
+            { row: 0, number: 1 },
+        ]);
     });
 });

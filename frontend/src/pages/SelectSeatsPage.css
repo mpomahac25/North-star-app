@@ -564,3 +564,60 @@
         gap: 24px;
     }
 }
+
+
+.svg-seat[aria-disabled="true"] {
+    cursor: not-allowed;
+}
+
+.seats-wheelchair-section {
+    margin: 12px 0;
+    padding: 12px;
+    border: 1px solid var(--bg-card-border);
+    border-radius: 10px;
+}
+
+    .seats-wheelchair-section h3 {
+        font-size: 0.95rem;
+        margin-bottom: 10px;
+    }
+
+.seats-wheelchair-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(40px, 1fr));
+    gap: 6px;
+}
+
+.seats-wheelchair-space {
+    min-height: 36px;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    font-weight: 700;
+    font-size: 0.8rem;
+    cursor: pointer;
+}
+
+.seats-wheelchair-space--available {
+    background: #22c55e;
+    color: #072211;
+}
+
+.seats-wheelchair-space--selected {
+    background: #38bdf8;
+    color: #062033;
+    border-color: #ffffff;
+}
+
+.seats-wheelchair-space--occupied {
+    background: #ef4444;
+    color: #ffffff;
+}
+
+.seats-wheelchair-space:disabled {
+    cursor: not-allowed;
+}
+
+.seats-wheelchair-space:focus-visible {
+    outline: 2px solid var(--gold-warm);
+    outline-offset: 2px;
+}

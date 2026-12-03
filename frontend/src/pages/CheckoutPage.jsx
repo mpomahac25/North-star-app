@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
+
 import {
   ArrowLeft,
   CreditCard,
@@ -9,8 +10,11 @@ import {
   ShieldCheck,
   Ticket,
 } from "lucide-react";
+
 import { createPaymentCheckoutSession } from "../api";
 import { loadCartItems, normalizeCartItem } from "../utils/cartStorage";
+import { formatSeatSummary } from "../utils/seatMapLayout";
+
 import "./CheckoutPage.css";
 
 const ACTIVE_BOOKING_STORAGE_KEY = "rio_active_booking_id";
@@ -24,22 +28,6 @@ const euro = new Intl.NumberFormat("fi-FI", {
 
 function formatCurrencyCents(cents) {
   return euro.format(cents / 100);
-}
-
-function formatSeatSummary(seats) {
-  if (typeof seats === "string") return seats;
-  if (!Array.isArray(seats)) return "";
-
-  const groupedSeats = new Map();
-  for (const seat of seats) {
-    const rowSeats = groupedSeats.get(seat.row) || [];
-    rowSeats.push(seat.number);
-    groupedSeats.set(seat.row, rowSeats);
-  }
-
-  return [...groupedSeats.entries()]
-    .map(([row, numbers]) => `Row ${row} · Seats ${numbers.join(", ")}`)
-    .join(" · ");
 }
 
 function isValidBookingIdString(value) {

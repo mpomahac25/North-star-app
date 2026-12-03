@@ -19,14 +19,15 @@ export function normalizeCartItem(item) {
   const seats = [];
   const seatKeys = new Set();
   for (const seat of item.seats) {
-    if (
-      !Number.isSafeInteger(seat?.row) ||
-      seat.row <= 0 ||
-      !Number.isSafeInteger(seat?.number) ||
-      seat.number <= 0
-    ) {
-      continue;
-    }
+      if (
+          !Number.isSafeInteger(seat?.row) ||
+          seat.row < 0 ||
+          !Number.isSafeInteger(seat?.number) ||
+          seat.number <= 0 ||
+          (seat.row === 0 && seat.number > 10)
+      ) {
+          return null;
+      }
 
     const key = `${seat.row}:${seat.number}`;
     if (seatKeys.has(key)) return null;
