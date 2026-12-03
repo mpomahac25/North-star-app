@@ -256,6 +256,12 @@ export async function fetchMovieScreenings(movieId) {
   return apiRequest(`/api/movies/${encodeURIComponent(movieId)}/screenings`);
 }
 
+export async function fetchNowShowingMovies() {
+  return apiRequest("/api/movies/now-showing", {
+    headers: { Accept: "application/json" },
+  });
+}
+
 export async function fetchScreeningSeats(
     screeningId,
     ticketCount = 1,
