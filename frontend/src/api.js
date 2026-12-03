@@ -176,7 +176,7 @@ const MOCK_SCHEDULED_SCREENINGS = [
     },
 ];
 
-async function apiRequest(url, options = {}) {
+export async function apiRequest(url, options = {}) {
     const response = await fetch(url, {
         credentials: "same-origin",
         headers: {

@@ -84,6 +84,18 @@ describe("Frontend Movies API Proxy", () => {
       ]);
     });
 
+    backend.get("/api/theatres", (req, res) => {
+      return res.json([
+        {
+          id: 1,
+          name: "Rio Oulu",
+          city: "Oulu",
+          address: "Hallituskatu 11",
+          rooms: [{ id: 1, name: "Room 1", capacity: 100 }],
+        },
+      ]);
+    });
+
     backend.get("/not-an-api-route", (req, res) => {
       nonApiRequests++;
 
@@ -168,6 +180,22 @@ describe("Frontend Movies API Proxy", () => {
         title: "Drive",
         year: "2011",
         poster: null,
+      },
+    ]);
+  });
+
+  test("Forwards theatres requests", async () => {
+    const response = await request(app).get("/api/theatres");
+
+    expect(response.status).toBe(200);
+
+    expect(response.body).toEqual([
+      {
+        id: 1,
+        name: "Rio Oulu",
+        city: "Oulu",
+        address: "Hallituskatu 11",
+        rooms: [{ id: 1, name: "Room 1", capacity: 100 }],
       },
     ]);
   });

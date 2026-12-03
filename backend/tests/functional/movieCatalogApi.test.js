@@ -10,7 +10,9 @@ const movieCatalogMocks = {
     getUpcomingMovieScreenings: jest.fn(),
     importMovieByTitle: jest.fn(),
     getStoredMovieByImdbId: jest.fn(),
+    getTheatres: jest.fn(),
 };
+
 const poolMock = { query: jest.fn() };
 
 class MockMovieCatalogError extends Error {
@@ -40,6 +42,7 @@ describe("Movie catalog API routes", () => {
     movieCatalogMocks.getUpcomingMovieScreenings.mockReset();
     movieCatalogMocks.getNowShowingMovies.mockReset();
     movieCatalogMocks.getStoredMovieByImdbId.mockReset();
+    movieCatalogMocks.getTheatres.mockReset();
   });
 
     test("rejects movie imports through the legacy public endpoint", async () => {
@@ -437,5 +440,41 @@ describe("Movie catalog API routes", () => {
     expect(response.body.error.code).toBe("INVALID_MOVIE_ID");
     expect(movieCatalogMocks.getMovie).not.toHaveBeenCalled();
     expect(movieCatalogMocks.getUpcomingMovieScreenings).not.toHaveBeenCalled();
+  });
+
+  test("returns theatres from the database", async () => {
+    const theatres = [
+      {
+        id: 1,
+        name: "Rio Oulu",
+        city: "Oulu",
+        address: "Hallituskatu 11",
+        rooms: [
+          { id: 1, name: "Room 1", capacity: 100 },
+          { id: 2, name: "Room 2", capacity: 200 },
+        ],
+      },
+    ];
+    movieCatalogMocks.getTheatres.mockResolvedValueOnce(theatres);
+
+    const response = await request(app).get("/api/theatres");
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual(theatres);
+    expect(movieCatalogMocks.getTheatres).toHaveBeenCalledTimes(1);
+  });
+
+  test("returns 500 when theatres cannot be retrieved", async () => {
+    movieCatalogMocks.getTheatres.mockRejectedValueOnce(
+      new Error("Database unavailable"),
+    );
+
+    const response = await request(app).get("/api/theatres");
+
+    expect(response.status).toBe(500);
+    expect(response.body.error).toEqual({
+      code: "THEATRES_READ_FAILED",
+      message: "Could not load theatres from the database.",
+    });
   });
 });
