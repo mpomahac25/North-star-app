@@ -22,6 +22,7 @@ const screenings = [
         theatreName: "Oulu Cinema",
         city: "Oulu",
         roomName: "Room 1",
+        priceCents: 1300,
     },
     {
         id: 20,
@@ -30,6 +31,7 @@ const screenings = [
         theatreName: "Tampere Cinema",
         city: "Tampere",
         roomName: "Room 2",
+        priceCents: 1495,
     },
 ];
 
@@ -129,7 +131,7 @@ test.describe("Select Seats Page", () => {
         await page.goto("/seats/1?screeningId=10");
 
         await expect(page.getByRole("heading", {
-            name: "105 seats",
+            name: "Large room \u00b7 105 seats",
             exact: true,
         })).toBeVisible();
 
@@ -466,7 +468,8 @@ test.describe("Select Seats Page", () => {
             page.getByRole("heading", { name: "Shang-Chi" }),
         ).toBeVisible();
         await expect(page.getByText(/Row 2 · Seats 15, 16/)).toBeVisible();
-        await expect(page.locator(".order-total dd")).toHaveText(/30,79\s*€/);
+        await expect(page.locator(".order-total dd"))
+            .toHaveText(/26,00\s*\u20ac/);
         expect(bookingRequests).toHaveLength(0);
     });
 

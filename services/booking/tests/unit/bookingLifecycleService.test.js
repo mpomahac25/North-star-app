@@ -169,4 +169,18 @@ describe("Booking lifecycle decisions", () => {
             tickets: [{ row: 4, number: 35, ticketType: "adult", discountType: "loyalty", priceCents: 625 }]
         });
     });
+
+    test("rejects pay-later reservations exceeding six tickets across the cart", () => {
+        expect(() => create({
+            booking: {
+                ...booking,
+                userId: 12,
+                mode: "pay_later",
+                cartTicketCount: 7
+            }
+        })).toThrow(expect.objectContaining({
+            code: "IMMEDIATE_PAYMENT_REQUIRED",
+            status: 409
+        }));
+    });
 });

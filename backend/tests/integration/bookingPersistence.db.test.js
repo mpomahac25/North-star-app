@@ -613,4 +613,176 @@ describe("Persistent booking lifecycle with PostgreSQL", () => {
             expect(updatedPayment.status).toBe(status);
             expect(updatedPayment.completedAt).toBeInstanceOf(Date);
         });
+
+    test("creates multiple bookings with authoritative prices and a common hold deadline", async () => {
+        const first = await seedScreening();
+        const second = await seedScreening();
+
+        const result = await createHeldBookingBatch({
+            email: `${randomUUID()}@example.test`,
+            items: [
+                {
+                    screeningId: first,
+                    seats: [
+                        {
+                            row: 3,
+                            number: 25,
+                            ticketType: "adult"
+                        },
+                        {
+                            row: 3,
+                            number: 26,
+                            ticketType: "child"
+                        }
+                    ]
+                },
+                {
+                    screeningId: second,
+                    seats: [
+                        {
+                            row: 0,
+                            number: 1,
+                            ticketType: "adult"
+                        }
+                    ]
+                }
+            ]
+        }, {
+            transaction,
+            plan: planBookingCreation
+        });
+
+        expect(result.bookings).toHaveLength(2);
+        expect(result.amountCents).toBe(3125);
+
+        expect(
+            result.bookings.map(booking => booking.amountCents)
+        ).toEqual([1875, 1250]);
+
+        for (const booking of result.bookings) {
+            expect(booking.holdExpiresAt)
+                .toBe(result.holdExpiresAt);
+
+            expect(booking.bookingAccessToken).toBeTruthy();
+
+            const stored = await findBookingById(
+                booking.bookingId,
+                databasePool
+            );
+
+            expect(stored.status).toBe("held");
+            expect(stored.amountCents).toBe(booking.amountCents);
+        }
+    });
+
+    test("rolls back all cart bookings when any requested seat is unavailable", async () => {
+        const first = await seedScreening();
+        const second = await seedScreening();
+
+        await createBooking(
+            second,
+            `${randomUUID()}@example.test`
+        );
+
+        await expect(createHeldBookingBatch({
+            email: `${randomUUID()}@example.test`,
+            items: [
+                {
+                    screeningId: first,
+                    seats: [{ row: 3, number: 25 }]
+                },
+                {
+                    screeningId: second,
+                    seats: [{ row: 3, number: 25 }]
+                }
+            ]
+        }, {
+            transaction,
+            plan: planBookingCreation
+        })).rejects.toMatchObject({
+            code: "SEAT_UNAVAILABLE"
+        });
+
+        expect(
+            await listOccupiedSeatsForScreening(
+                first,
+                databasePool
+            )
+        ).toEqual([]);
+
+        const orders = await databasePool.query(
+            `SELECT COUNT(*)::INTEGER AS count
+         FROM orders
+         WHERE screening_id = $1`,
+            [first]
+        );
+
+        expect(orders.rows[0].count).toBe(0);
+    });
+
+    test("calculates loyalty discounts across screenings within the same cart", async () => {
+        const first = await seedScreening();
+        const second = await seedScreening();
+        const third = await seedScreening();
+
+        const email = `${randomUUID()}@example.test`;
+
+        const user = await databasePool.query(
+            `INSERT INTO users (username, email, password_hash)
+         VALUES ($1, $2, 'unused')
+         RETURNING id`,
+            [`user-${randomUUID()}`, email]
+        );
+
+        const userId = user.rows[0].id;
+
+        // Eight previously committed tickets.
+        await createHeldBooking({
+            screeningId: first,
+            email,
+            userId,
+            seats: Array.from(
+                { length: 8 },
+                (_, index) => ({
+                    row: 1,
+                    number: index + 2
+                })
+            )
+        }, {
+            transaction,
+            plan: planBookingCreation
+        });
+
+        const result = await createHeldBookingBatch({
+            email,
+            userId,
+            items: [
+                {
+                    screeningId: second,
+                    seats: [{ row: 3, number: 25 }]
+                },
+                {
+                    screeningId: third,
+                    seats: [{ row: 3, number: 25 }]
+                }
+            ]
+        }, {
+            transaction,
+            plan: planBookingCreation
+        });
+
+        // Ninth ticket.
+        expect(result.bookings[0].tickets[0]).toMatchObject({
+            discountType: null,
+            priceCents: 1250
+        });
+
+        // Tenth ticket.
+        expect(result.bookings[1].tickets[0]).toMatchObject({
+            discountType: "loyalty",
+            priceCents: 625
+        });
+
+        expect(result.amountCents).toBe(1875);
+    });
 });

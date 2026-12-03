@@ -531,6 +531,7 @@ describe("Movie DAOs with PostgreSQL", () => {
                 roomName: "Room 1",
                 theatreName: "Rio Oulu",
                 city: "Oulu",
+                priceCents: 1250,
             },
             {
                 id: late.id,
@@ -539,6 +540,7 @@ describe("Movie DAOs with PostgreSQL", () => {
                 roomName: "Room 2",
                 theatreName: "Rio Tampere",
                 city: "Tampere",
+                priceCents: 1250,
             },
         ]);
 

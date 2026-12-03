@@ -114,7 +114,11 @@ describe("Backend seating layout integration", () => {
         });
 
         expect(item.seats).toEqual([
-            { row: 0, number: 1 },
+            {
+                row: 0,
+                number: 1,
+                ticketType: "adult"
+            },
         ]);
     });
 });
