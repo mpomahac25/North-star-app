@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomInt } from "node:crypto";
 import { createSessionReadDao } from "../dao/auth/sessionReadDao.js";
 import { createSessionWriteDao } from "../dao/auth/sessionWriteDao.js";
 import { createUserReadDao } from "../dao/auth/userReadDao.js";
@@ -7,6 +7,18 @@ import { hashPassword, verifyPassword } from "../security/passwordHasher.js";
 
 const GOOGLE_PROVIDER = "google";
 const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 14;
+const DEFAULT_AVATAR_BASE_URL = (
+  process.env.DEFAULT_AVATAR_BASE_URL ||
+  "https://a3s.fi/swift/v1/rio-theaters-avatars"
+).replace(/\/+$/, "");
+const DEFAULT_AVATARS = Array.from(
+  { length: 8 },
+  (_, i) => `${DEFAULT_AVATAR_BASE_URL}/avatar-${i + 1}.svg`,
+);
+
+function pickRandomAvatar() {
+  return DEFAULT_AVATARS[randomInt(DEFAULT_AVATARS.length)];
+}
 
 function hash(value) {
   return createHash("sha256").update(value).digest("hex");
@@ -53,6 +65,7 @@ export function createAuthPersistenceService(pool) {
         username: normalizedUsername,
         email: normalizedEmail,
         passwordHash,
+        avatarUrl: pickRandomAvatar(),
       });
       await client.query("COMMIT");
       return user;
@@ -83,6 +96,7 @@ export function createAuthPersistenceService(pool) {
       username: user.username,
       email: user.email,
       displayName: user.displayName,
+      avatarUrl: user.avatarUrl ?? null,
       isAdmin: user.isAdmin,
       emailVerified: user.emailVerified,
     };
@@ -200,7 +214,7 @@ export function createAuthPersistenceService(pool) {
       }
     },
 
-    async findOrCreateGoogleUser({ subject, email, displayName }) {
+    async findOrCreateGoogleUser({ subject, email, displayName, avatarUrl }) {
       const client = await pool.connect();
       try {
         await client.query("BEGIN");
@@ -212,10 +226,13 @@ export function createAuthPersistenceService(pool) {
         );
         if (linkedUser) {
           let updatedUser = linkedUser;
-          if (displayName) {
+          const nextAvatarUrl =
+            avatarUrl || (!linkedUser.avatarUrl ? pickRandomAvatar() : null);
+          if (displayName || nextAvatarUrl) {
             await writes.updateOAuthProfile({
               userId: linkedUser.id,
               displayName,
+              ...(nextAvatarUrl ? { avatarUrl: nextAvatarUrl } : {}),
             });
             updatedUser = await reads.findByProviderSubject(
               GOOGLE_PROVIDER,
@@ -239,6 +256,7 @@ export function createAuthPersistenceService(pool) {
           username: makeUsername(subject),
           email,
           displayName,
+          avatarUrl: avatarUrl || pickRandomAvatar(),
         });
         await writes.linkOAuthAccount({
           userId: user.id,

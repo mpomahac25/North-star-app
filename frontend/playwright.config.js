@@ -1,6 +1,8 @@
 import { defineConfig } from "@playwright/test";
 
 const databaseUrl = process.env.DB_TEST_URL;
+const frontendPort = process.env.E2E_FRONTEND_PORT || "4173";
+const frontendUrl = `http://127.0.0.1:${frontendPort}`;
 const databaseEnvironment = {};
 if (databaseUrl) {
   const testDatabase = new URL(databaseUrl);
@@ -45,7 +47,7 @@ if (databaseUrl) {
     env: {
       LOGIN_PORT: "3003",
       BACKEND_URL: "http://127.0.0.1:3001",
-      FRONTEND_URL: "http://127.0.0.1:3000",
+      FRONTEND_URL: frontendUrl,
       SESSION_COOKIE_SECURE: "false",
     },
     reuseExistingServer: !process.env.CI,
@@ -55,12 +57,12 @@ if (databaseUrl) {
 
 webServers.push({
   command: "pnpm dev",
-  url: "http://127.0.0.1:3000/",
+  url: `${frontendUrl}/`,
   env: {
-    FRONTEND_PORT: "3000",
+    FRONTEND_PORT: frontendPort,
     BACKEND_URL: "http://127.0.0.1:3001",
   },
-  reuseExistingServer: !process.env.CI,
+  reuseExistingServer: false,
   timeout: 30000,
 });
 
@@ -81,7 +83,7 @@ export default defineConfig({
   ],
 
   use: {
-    baseURL: "http://127.0.0.1:3000",
+    baseURL: frontendUrl,
     trace: "retain-on-failure",
   },
 

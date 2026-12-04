@@ -93,10 +93,10 @@ export function createAuthPersistenceClient() {
       });
     },
 
-    async findOrCreateGoogleUser({ subject, email, displayName }) {
+    async findOrCreateGoogleUser({ subject, email, displayName, avatarUrl }) {
       const result = await request("/google-users", {
         method: "POST",
-        body: { subject, email, displayName },
+        body: { subject, email, displayName, avatarUrl },
       });
       return result.user;
     },

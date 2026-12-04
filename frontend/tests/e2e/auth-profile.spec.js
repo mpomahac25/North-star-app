@@ -604,4 +604,85 @@ test.describe("Header authentication controls", () => {
       page.getByRole("link", { name: "Request a verification email" }),
     ).toBeVisible();
   });
+
+test("shows the assigned profile avatar in the desktop header", async ({
+    page,
+  }) => {
+    const allasAvatarUrl =
+      "https://a3s.fi/swift/v1/rio-theaters-avatars/avatar-3.svg";
+
+    await page.route(allasAvatarUrl, (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "image/svg+xml",
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"></svg>',
+      }),
+    );
+    await page.route("**/api/auth/me", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          user: {
+            id: 24,
+            username: "cinephile",
+            email: "cinephile@example.test",
+            avatarUrl: allasAvatarUrl,
+          },
+        }),
+      }),
+    );
+    await page.route("**/api/movies", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ items: [], total: 0, page: 1, limit: 10 }),
+      }),
+    );
+
+    await page.goto("/");
+
+    const avatar = page.locator(".top-nav-right .top-avatar-image");
+    await expect(avatar).toBeVisible();
+    await expect(avatar).toHaveAttribute("src", allasAvatarUrl);
+  });
+
+  test("falls back to the user initial when the avatar image fails to load", async ({
+    page,
+  }) => {
+    const missingAvatarUrl =
+      "https://a3s.fi/swift/v1/rio-theaters-avatars/missing-avatar.svg";
+
+    await page.route(missingAvatarUrl, (route) =>
+      route.fulfill({ status: 404 }),
+    );
+    await page.route("**/api/auth/me", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          user: {
+            id: 25,
+            username: "viewer",
+            email: "viewer@example.test",
+            avatarUrl: missingAvatarUrl,
+          },
+        }),
+      }),
+    );
+    await page.route("**/api/movies", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ items: [], total: 0, page: 1, limit: 10 }),
+      }),
+    );
+
+    await page.goto("/");
+
+    await expect(page.locator(".top-nav-right .top-avatar-image")).toHaveCount(0);
+    await expect(
+      page.locator(".top-nav-right .top-avatar-placeholder"),
+    ).toHaveText("V");
+  });
 });
