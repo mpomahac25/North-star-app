@@ -1,10 +1,15 @@
 import { useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
+import {
+  confirmCurrentUserEmailChange,
+  fetchCurrentUser,
+} from "../api";
 
-export default function VerifyEmailPage() {
+export default function VerifyEmailPage({ onUserUpdated }) {
   const location = useLocation();
   const [searchParams] = useSearchParams();
   const token = searchParams.get("token") || "";
+  const isEmailChange = searchParams.get("purpose") === "email-change";
   const email = location.state?.email || "";
   const canResend = Boolean(email);
   const [status, setStatus] = useState(
@@ -45,9 +50,31 @@ export default function VerifyEmailPage() {
     }
   }
 
-  const handleVerify = (event) => {
+  const handleVerify = async (event) => {
     event.preventDefault();
-    return submitRequest("/api/auth/verify-email", { token }, "verified");
+    if (!isEmailChange) {
+      return submitRequest("/api/auth/verify-email", { token }, "verified");
+    }
+
+    setError("");
+    setIsSubmitting(true);
+    try {
+      await confirmCurrentUserEmailChange(token);
+      setStatus("verified");
+      try {
+        const result = await fetchCurrentUser();
+        if (result?.user) onUserUpdated?.(result.user);
+      } catch {
+        setError("Email updated. Reload your profile to see the new address.");
+      }
+    } catch (requestError) {
+      setStatus("error");
+      setError(
+        requestError.message || "Could not reach the authentication service.",
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const handleResend = (event) => {
@@ -59,7 +86,9 @@ export default function VerifyEmailPage() {
     <div className="auth-page">
       <section className="auth-card" aria-labelledby="verify-email-heading">
         <p className="auth-eyebrow">RIO THEATERS</p>
-        <h1 id="verify-email-heading">Verify your email</h1>
+        <h1 id="verify-email-heading">
+          {isEmailChange ? "Confirm email change" : "Verify your email"}
+        </h1>
         {status === "pending" && (
           <p className="auth-intro" role="status">
             Check your inbox for a verification link. Don't forget to check spam
@@ -74,9 +103,18 @@ export default function VerifyEmailPage() {
         {status === "verified" && (
           <>
             <p className="auth-intro" role="status">
-              Your email is verified. You can now sign in.
+              {isEmailChange
+                ? "Your account email has been updated."
+                : "Your email is verified. You can now sign in."}
             </p>
-            <Link to="/login">Sign in</Link>
+            <Link to={isEmailChange ? "/profile" : "/login"}>
+              {isEmailChange ? "Return to profile" : "Sign in"}
+            </Link>
+            {error && (
+              <p className="auth-error" role="status">
+                {error}
+              </p>
+            )}
           </>
         )}
         {status === "resent" && (
@@ -88,7 +126,9 @@ export default function VerifyEmailPage() {
         {token && status !== "verified" && (
           <form className="auth-form" onSubmit={handleVerify}>
             <p className="auth-intro">
-              Confirm that you own the email address used for this account.
+              {isEmailChange
+                ? "Confirm that you own the new email address. Your current email remains active until confirmation."
+                : "Confirm that you own the email address used for this account."}
             </p>
             {error && status === "error" && (
               <p className="auth-error" role="alert">

@@ -77,13 +77,9 @@ test.describe("Movie Details Page", () => {
         await mockDetails(page);
         await page.goto("/details/42");
 
-        await expect(
-            page.getByRole("heading", { name: "Drive", exact: true }),
-        ).toBeVisible();
+        await expect(page.getByRole("heading", { name: "Drive", exact: true })).toBeVisible();
 
-        await expect(
-            page.getByRole("img", { name: "Drive poster" }),
-        ).toBeVisible();
+        await expect(page.getByRole("img", { name: "Drive poster" })).toBeVisible();
 
         await expect(page.locator(".details-rating-value")).toHaveText("7.8");
         await expect(page.locator(".details-runtime")).toContainText("01h 40m");
@@ -91,14 +87,13 @@ test.describe("Movie Details Page", () => {
         await expect(page.locator(".details-genre-list")).toContainText("Action");
         await expect(page.locator(".details-genre-list")).toContainText("Drama");
 
-        await expect(page.locator(".details-director-name").first())
-            .toHaveText("Nicolas Winding Refn");
+        await expect(page.locator(".details-director-name").first()).toHaveText(
+            "Nicolas Winding Refn",
+        );
 
-        await expect(page.locator(".details-synopsis-text"))
-            .toHaveText(movie.description);
+        await expect(page.locator(".details-synopsis-text")).toHaveText(movie.description);
 
-        await expect(page.locator(".details-cast-grid"))
-            .toContainText("Ryan Gosling");
+        await expect(page.locator(".details-cast-grid")).toContainText("Ryan Gosling");
 
         await expect(page.getByText("16.09.2011")).toBeVisible();
         await expect(page.getByText("Nominated for 1 Oscar.")).toBeVisible();
@@ -107,18 +102,14 @@ test.describe("Movie Details Page", () => {
             has: page.getByRole("heading", { name: "Upcoming Screenings" }),
         });
 
-        await expect(
-            screeningSection.locator(".details-fact-card"),
-        ).toHaveCount(2);
+        await expect(screeningSection.locator(".details-fact-card")).toHaveCount(2);
 
         await expect(screeningSection).toContainText("Rio Oulu");
         await expect(screeningSection).toContainText("Rio Tampere");
         await expect(screeningSection).toContainText("Room 1");
         await expect(screeningSection).toContainText("Room 2");
 
-        await expect(
-            page.locator(".booking-location-pill"),
-        ).toHaveCount(2);
+        await expect(page.locator(".booking-location-pill")).toHaveCount(2);
     });
 
     test("Navigates from Explore to Details and then to seat selection", async ({ page }) => {
@@ -155,19 +146,16 @@ test.describe("Movie Details Page", () => {
 
         await expect(page).toHaveURL(/\/details\/42$/);
 
-        await expect(
-            page.getByRole("heading", { name: "Drive", exact: true }),
-        ).toBeVisible();
+        await expect(page.getByRole("heading", { name: "Drive", exact: true })).toBeVisible();
 
-        await page.locator(".details-booking-card")
+        await page
+            .locator(".details-booking-card")
             .getByRole("button", { name: "Choose seats" })
             .click();
 
         await expect(page).toHaveURL(/\/seats\/42$/);
 
-        await expect(
-            page.getByText("Select Seats Page (In Progress)"),
-        ).toBeVisible();
+        await expect(page.getByRole("heading", { name: "Select seats" })).toBeVisible();
     });
 
     test("Displays an error when a movie does not exist", async ({ page }) => {
@@ -183,16 +171,12 @@ test.describe("Movie Details Page", () => {
 
         await page.goto("/details/42");
 
-        await expect(page.getByRole("alert"))
-            .toContainText("Movie was not found.");
+        await expect(page.getByRole("alert")).toContainText("Movie was not found.");
+
+        await expect(page.locator(".details-content")).toHaveCount(0);
 
         await expect(
-            page.locator(".details-content"),
-        ).toHaveCount(0);
-
-        await expect(
-            page.locator(".details-error")
-                .getByRole("button", { name: "Back to Explore" }),
+            page.locator(".details-error").getByRole("button", { name: "Back to Explore" }),
         ).toBeVisible();
     });
 
@@ -206,13 +190,10 @@ test.describe("Movie Details Page", () => {
 
         await expect(page.getByRole("alert")).toBeVisible();
 
-        await expect(
-            page.locator(".details-content"),
-        ).toHaveCount(0);
+        await expect(page.locator(".details-content")).toHaveCount(0);
 
         await expect(
-            page.locator(".details-error")
-                .getByRole("button", { name: "Back to Explore" }),
+            page.locator(".details-error").getByRole("button", { name: "Back to Explore" }),
         ).toBeVisible();
     });
 
@@ -223,20 +204,15 @@ test.describe("Movie Details Page", () => {
 
         await page.goto("/details/42");
 
-        await expect(
-            page.getByRole("heading", { name: "Drive", exact: true }),
-        ).toBeVisible();
+        await expect(page.getByRole("heading", { name: "Drive", exact: true })).toBeVisible();
 
         const screeningSection = page.locator(".details-section-block").filter({
             has: page.getByRole("heading", { name: "Upcoming Screenings" }),
         });
 
-        await expect(screeningSection)
-            .toContainText("No upcoming screenings scheduled.");
+        await expect(screeningSection).toContainText("No upcoming screenings scheduled.");
 
-        await expect(
-            page.locator(".booking-location-pill"),
-        ).toHaveCount(0);
+        await expect(page.locator(".booking-location-pill")).toHaveCount(0);
     });
 
     test("Keeps movie details available when screening retrieval fails", async ({ page }) => {
@@ -252,17 +228,13 @@ test.describe("Movie Details Page", () => {
 
         await page.goto("/details/42");
 
-        await expect(
-            page.getByRole("heading", { name: "Drive", exact: true }),
-        ).toBeVisible();
+        await expect(page.getByRole("heading", { name: "Drive", exact: true })).toBeVisible();
 
-        await expect(
-            page.getByRole("alert"),
-        ).toHaveText("Could not load upcoming screenings.");
+        await expect(page.getByRole("alert")).toHaveText("Could not load upcoming screenings.");
 
-        await expect(
-            page.locator(".details-booking-card"),
-        ).toContainText("Screening information is unavailable.");
+        await expect(page.locator(".details-booking-card")).toContainText(
+            "Screening information is unavailable.",
+        );
     });
 
     test("Handles missing optional movie metadata", async ({ page }) => {
@@ -289,33 +261,21 @@ test.describe("Movie Details Page", () => {
 
         await page.goto("/details/42");
 
-        await expect(
-            page.getByRole("heading", { name: "Drive", exact: true }),
-        ).toBeVisible();
+        await expect(page.getByRole("heading", { name: "Drive", exact: true })).toBeVisible();
 
-        await expect(
-            page.locator(".details-poster-fallback"),
-        ).toHaveText("No poster available");
+        await expect(page.locator(".details-poster-fallback")).toHaveText("No poster available");
 
-        await expect(
-            page.locator(".details-synopsis-text"),
-        ).toHaveText("No synopsis available for this movie.");
+        await expect(page.locator(".details-synopsis-text")).toHaveText(
+            "No synopsis available for this movie.",
+        );
 
-        await expect(
-            page.locator(".details-rated-badge"),
-        ).toHaveText("Unrated");
+        await expect(page.locator(".details-rated-badge")).toHaveText("Unrated");
 
-        await expect(
-            page.locator(".details-rating-value"),
-        ).toHaveText("N/A");
+        await expect(page.locator(".details-rating-value")).toHaveText("N/A");
 
-        await expect(
-            page.getByText("No awards listed"),
-        ).toBeVisible();
+        await expect(page.getByText("No awards listed")).toBeVisible();
 
-        await expect(
-            page.locator(".details-cast-grid"),
-        ).toHaveCount(0);
+        await expect(page.locator(".details-cast-grid")).toHaveCount(0);
     });
 
     test("Supports expanding the synopsis and selecting seats on mobile", async ({ page }) => {
@@ -342,7 +302,8 @@ test.describe("Movie Details Page", () => {
 
         await expect(synopsis).not.toHaveClass(/expanded/);
 
-        await page.locator(".details-mobile-cta")
+        await page
+            .locator(".details-mobile-cta")
             .getByRole("button", { name: "Choose seats" })
             .click();
 
@@ -359,8 +320,6 @@ test.describe("Movie Details Page", () => {
 
         await page.goto("/details/42");
 
-        await expect(
-            page.getByText("03.01.2011"),
-        ).toBeVisible();
+        await expect(page.getByText("03.01.2011")).toBeVisible();
     });
 });

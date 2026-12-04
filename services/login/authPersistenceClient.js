@@ -26,8 +26,13 @@ async function request(path, { method = "GET", body, sessionToken } = {}) {
 
   const data = await response.json().catch(() => null);
   if (!response.ok) {
-    const error = new Error("Auth persistence backend request failed.");
+    const message =
+      typeof data?.error === "string"
+        ? data.error
+        : data?.error?.message || "Auth persistence backend request failed.";
+    const error = new Error(message);
     error.status = response.status;
+    error.publicCode = data?.code || data?.error?.code;
     throw error;
   }
   return data;
@@ -49,6 +54,43 @@ export function createAuthPersistenceClient() {
         body: { identifier, password },
       });
       return result.user;
+    },
+
+    async updateDisplayName({ sessionToken, displayName }) {
+      const result = await request("/profile", {
+        method: "PATCH",
+        body: { displayName },
+        sessionToken,
+      });
+      return result.user;
+    },
+
+    async requestEmailChange({
+      sessionToken,
+      newEmail,
+      tokenHash,
+      expiresAt,
+    }) {
+      const result = await request("/email-change-requests", {
+        method: "POST",
+        body: { newEmail, tokenHash, expiresAt },
+        sessionToken,
+      });
+      return result.user;
+    },
+
+    cancelEmailChange({ userId, tokenHash }) {
+      return request("/email-change-requests/cancel", {
+        method: "POST",
+        body: { userId, tokenHash },
+      });
+    },
+
+    confirmEmailChange(tokenHash) {
+      return request("/email-change-confirmation", {
+        method: "POST",
+        body: { tokenHash },
+      });
     },
 
     async findOrCreateGoogleUser({ subject, email, displayName, avatarUrl }) {

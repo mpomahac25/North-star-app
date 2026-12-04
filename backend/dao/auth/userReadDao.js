@@ -30,6 +30,17 @@ export function createUserReadDao(db) {
       return result.rows[0] ?? null;
     },
 
+    async findByPendingEmail(email) {
+      const result = await db.query(
+        `SELECT id
+         FROM users
+         WHERE lower(pending_email) = lower($1)
+         FOR UPDATE`,
+        [email],
+      );
+      return result.rows[0] ?? null;
+    },
+
     async findByUsername(username) {
       const result = await db.query(
         `SELECT id

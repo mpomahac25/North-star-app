@@ -110,7 +110,7 @@ describe("auth persistence service", () => {
     expect(daoMocks.updateOAuthProfile).toHaveBeenCalledWith({
       userId: user.id,
       displayName: "Rio Viewer",
-      avatarUrl: expect.stringMatching(/^\/avatars\/avatar-[1-8]\.svg$/),
+      avatarUrl: expect.stringMatching(/^https:\/\/a3s\.fi\/swift\/v1\/rio-theaters-avatars\/avatar-[1-8]\.svg$/),
     });
   });
 
@@ -130,12 +130,12 @@ describe("auth persistence service", () => {
       password: "Calm violet evenings 7!",
     });
 
-    expect(created.avatarUrl).toMatch(/^\/avatars\/avatar-[1-8]\.svg$/);
+    expect(created.avatarUrl).toMatch(/^https:\/\/a3s\.fi\/swift\/v1\/rio-theaters-avatars\/avatar-[1-8]\.svg$/);
     expect(daoMocks.createPasswordUser).toHaveBeenCalledWith(
       expect.objectContaining({
         username: "cinephile",
         email: "cinephile@example.test",
-        avatarUrl: expect.stringMatching(/^\/avatars\/avatar-[1-8]\.svg$/),
+        avatarUrl: expect.stringMatching(/^https:\/\/a3s\.fi\/swift\/v1\/rio-theaters-avatars\/avatar-[1-8]\.svg$/),
       }),
     );
   });

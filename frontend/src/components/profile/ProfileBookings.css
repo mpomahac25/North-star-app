@@ -1,0 +1,121 @@
+.profile-booking-card {
+    margin-top: 12px;
+    padding: 14px;
+    border: 1px solid var(--border-color, rgba(255, 255, 255, 0.15));
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.025);
+    overflow-wrap: anywhere;
+}
+
+.profile-booking-header,
+.profile-booking-details {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.profile-booking-header h4 {
+    margin: 0 0 4px;
+    font-size: 1rem;
+}
+
+.profile-booking-status {
+    border: 1px solid currentColor;
+    border-radius: 999px;
+    padding: 3px 9px;
+    font-size: 0.75rem;
+}
+
+.profile-booking-status.status-paid {
+    color: #80d5a4;
+}
+
+.profile-booking-status.status-pending_payment,
+.profile-booking-status.status-reserved,
+.profile-booking-status.status-held {
+    color: #ebc66d;
+}
+
+.profile-booking-note {
+    margin: 6px 0;
+    font-size: 0.85rem;
+    opacity: 0.85;
+}
+
+.profile-booking-details {
+    margin: 12px 0;
+    font-size: 0.9rem;
+}
+
+.profile-booking-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 12px;
+}
+
+.profile-booking-actions button,
+.profile-booking-actions a {
+    padding: 8px 12px;
+    border-radius: 7px;
+    border: 1px solid var(--border-color, rgba(255, 255, 255, 0.2));
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-size: 0.85rem;
+    text-decoration: none;
+    cursor: pointer;
+}
+
+.profile-booking-actions a,
+.profile-booking-actions button[type="submit"] {
+    background: #e5bf68;
+    border-color: #e5bf68;
+    color: #231b0d;
+    font-weight: 600;
+}
+
+.profile-booking-actions button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.profile-seat-editor {
+    display: grid;
+    gap: 10px;
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border-color, rgba(255, 255, 255, 0.15));
+}
+
+.profile-seat-editor h4 {
+    margin: 0;
+}
+
+.profile-seat-field {
+    display: grid;
+    gap: 5px;
+    font-size: 0.85rem;
+}
+
+.profile-seat-field select {
+    width: 100%;
+    min-width: 0;
+    padding: 8px;
+    background: var(--surface-color, #1d1b20);
+    color: inherit;
+    border: 1px solid var(--border-color, rgba(255, 255, 255, 0.2));
+    border-radius: 6px;
+}
+
+.profile-booking-error {
+    margin: 8px 0;
+    color: #ff9a9a;
+    font-size: 0.85rem;
+}
+
+.profile-booking-toolbar {
+    margin: 0 0 12px;
+}

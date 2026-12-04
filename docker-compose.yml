@@ -95,6 +95,8 @@ services:
     environment:
       <<: *db-environment
       BACKEND_PORT: ${BACKEND_PORT:-3001}
+      BOOKING_URL: http://booking:${BOOKING_PORT:-3002}
+      PAYMENT_URL: http://payment:${PAYMENT_PORT:-3004}
       MOVIES_API_URL: http://movies:${MOVIES_API_PORT:-3005}
       LOGIN_SERVICE_URL: http://login:${LOGIN_PORT:-3003}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
@@ -117,13 +119,13 @@ services:
       - "127.0.0.1:${BOOKING_PORT:-3002}:${BOOKING_PORT:-3002}"
 
     environment:
-      <<: *db-environment
       BOOKING_PORT: ${BOOKING_PORT:-3002}
+      BACKEND_URL: http://backend:${BACKEND_PORT:-3001}
 
-    # Wait until database migrations complete.
+    # Booking expiration requests require the backend persistence API.
     depends_on:
-      flyway:
-        condition: service_completed_successfully
+      backend:
+        condition: service_healthy
 
   # Login microservice
   login:
@@ -163,13 +165,17 @@ services:
       - "127.0.0.1:${PAYMENT_PORT:-3004}:${PAYMENT_PORT:-3004}"
 
     environment:
-      <<: *db-environment
       PAYMENT_PORT: ${PAYMENT_PORT:-3004}
+      BACKEND_URL: http://backend:${BACKEND_PORT:-3001}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      STRIPE_SUCCESS_URL: ${STRIPE_SUCCESS_URL:-}
+      STRIPE_CANCEL_URL: ${STRIPE_CANCEL_URL:-}
 
-    # Wait until database migrations complete.
+    # Payment reconciliation requests require the backend persistence API.
     depends_on:
-      flyway:
-        condition: service_completed_successfully
+      backend:
+        condition: service_healthy
 
   # Movies microservice
   movies:
@@ -182,7 +188,6 @@ services:
       - "127.0.0.1:${MOVIES_API_PORT:-3005}:${MOVIES_API_PORT:-3005}"
 
     environment:
-      <<: *db-environment
       MOVIES_API_PORT: ${MOVIES_API_PORT:-3005}
       OMDB_API_KEY: ${OMDB_API_KEY:-}
 
