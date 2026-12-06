@@ -112,7 +112,10 @@ function CheckoutSummary({ items, bookings, totalCents, isFinal }) {
                                                 className="summary-item-meta"
                                                 key={`${ticket.row}:${ticket.number}`}
                                             >
-                                                Seat {formatSeatLabel(ticket)}: {ticket.ticketType}
+                                                {ticket.row === 0
+                                                    ? `Wheelchair space ${formatSeatLabel(ticket)}`
+                                                    : `Seat ${formatSeatLabel(ticket)}`}
+                                                : {ticket.ticketType}
                                                 {ticket.discountType ? ` (${ticket.discountType} discount)` : ""}
                                                 {" - "}
                                                 {formatCurrencyCents(ticket.priceCents)}

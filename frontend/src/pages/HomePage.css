@@ -93,6 +93,10 @@
 }
 
 .see-details {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    font: inherit;
     font-size: 13px;
     color: var(--gold-warm);
     cursor: pointer;

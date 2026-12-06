@@ -43,7 +43,7 @@ export default function ExplorePage() {
     const [searchParams] = useSearchParams();
     const navigate = useNavigate();
 
-    const query = searchParams.get("search") || "";
+    const query = searchParams.get("search") || searchParams.get("q") || "";
     const [activeTab, setActiveTab] = useState("all");
 
     const [movies, setMovies] = useState([]);
@@ -125,7 +125,18 @@ export default function ExplorePage() {
                     ? rawList.length
                     : Number(data.total ?? 0);
 
-                const formattedList = rawList.map((movie) => ({
+                const visibleMovies =
+                    activeTab === "showing" && trimmedQuery
+                        ? rawList.filter(
+                            (movie) =>
+                                typeof movie?.title === "string" &&
+                                movie.title.toLowerCase().includes(
+                                    trimmedQuery.toLowerCase(),
+                                ),
+                        )
+                        : rawList;
+
+                const formattedList = visibleMovies.map((movie) => ({
                     id: movie.id ?? movie.imdbId,
                     title: movie.title,
                     year: movie.releaseYear ?? movie.year ?? "",

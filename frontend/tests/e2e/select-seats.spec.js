@@ -154,6 +154,24 @@ test.describe("Select Seats Page", () => {
         );
 
         expect(ownerX).toBeGreaterThan(oppositeX);
+
+        const rowOneY = Number(
+            await ownerSeat.locator("rect").getAttribute("y"),
+        );
+        const wheelchairSeat = page.locator(".svg-wheelchair-seat").first();
+        await expect(wheelchairSeat).toHaveAttribute(
+            "aria-label",
+            "Wheelchair space W1 (available)",
+        );
+        const wheelchairY = Number(
+            await wheelchairSeat.locator(".svg-wheelchair-seat-rect").getAttribute("y"),
+        );
+        const screenY = Number(
+            await page.locator(".svg-screen-label").getAttribute("y"),
+        );
+
+        expect(wheelchairY).toBeGreaterThan(rowOneY);
+        expect(wheelchairY).toBeLessThan(screenY);
     });
 
     test("supports wheelchair selection, cart storage and editing", async ({
@@ -490,6 +508,12 @@ test.describe("Select Seats Page", () => {
         await expect(
             page.getByRole("button", { name: /Proceed to cart/i }),
         ).toBeEnabled();
+
+        await page
+            .getByRole("button", { name: "Row 1 Seat 3 (selected)" })
+            .click();
+
+        await expect(page.locator(".seats-warning-banner")).toBeHidden();
     });
 
     test("Renders 200-seat large room and blocks occupied seats", async ({

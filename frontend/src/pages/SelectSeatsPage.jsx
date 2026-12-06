@@ -372,8 +372,10 @@ export default function SelectSeatsPage() {
   const gridLeft = 44;
   const gridTop = 34;
   const gridHeight = evaluatedRows.length * rowStep;
+  const wheelchairRowY = gridTop + gridHeight;
+  const screenY = wheelchairRowY + rowStep + 10;
   const svgWidth = gridLeft + gridWidth + 24;
-  const svgHeight = gridTop + gridHeight + 48;
+  const svgHeight = gridTop + gridHeight + rowStep + 48;
 
   return (
     <div className="seats-page">
@@ -643,7 +645,7 @@ export default function SelectSeatsPage() {
                       x={gridLeft - 10}
                       y={gridTop}
                       width={4}
-                      height={gridHeight - 6}
+                      height={gridHeight + rowStep - 6}
                       rx={2}
                       className="svg-aisle-bar"
                     />
@@ -651,7 +653,7 @@ export default function SelectSeatsPage() {
                       x={gridLeft + gridWidth + 6}
                       y={gridTop}
                       width={4}
-                      height={gridHeight - 6}
+                      height={gridHeight + rowStep - 6}
                       rx={2}
                       className="svg-aisle-bar"
                     />
@@ -729,10 +731,64 @@ export default function SelectSeatsPage() {
                       );
                     })}
 
-                    {/* Bottom Screen Bar & Label right next to Row 1 and Seat 1 */}
+                    {showSeatMap && wheelchairSpaces.length > 0 && (
+                      <g aria-label="Wheelchair spaces at the front">
+                        <text
+                          x={14}
+                          y={wheelchairRowY + seatSize / 2 + 4}
+                          className="svg-row-number"
+                          textAnchor="middle"
+                        >
+                          WC
+                        </text>
+                        {wheelchairSpaces.map((seat, colIdx) => {
+                          const x = gridLeft + colIdx * (seatSize + seatGap);
+                          const isDisabled =
+                            !canSelectSeats || seat.status === "occupied";
+
+                          return (
+                            <g
+                              key={getSeatKey(seat.row, seat.number)}
+                              role="button"
+                              tabIndex={isDisabled ? -1 : 0}
+                              aria-label={`Wheelchair space ${formatSeatLabel(seat)} (${seat.status})`}
+                              aria-pressed={seat.status === "selected"}
+                              aria-disabled={isDisabled}
+                              className={`svg-wheelchair-seat svg-wheelchair-seat--${seat.status}`}
+                              onClick={() => handleToggleSeat(seat)}
+                              onKeyDown={(event) => {
+                                if (event.key === "Enter" || event.key === " ") {
+                                  event.preventDefault();
+                                  handleToggleSeat(seat);
+                                }
+                              }}
+                            >
+                              <rect
+                                x={x}
+                                y={wheelchairRowY}
+                                width={seatSize}
+                                height={seatSize}
+                                rx={5}
+                                className="svg-wheelchair-seat-rect"
+                              />
+                              <text
+                                x={x + seatSize / 2}
+                                y={wheelchairRowY + seatSize / 2 + 4}
+                                textAnchor="middle"
+                                className="svg-seat-text"
+                              >
+                                {formatSeatLabel(seat)}
+                              </text>
+                            </g>
+                          );
+                        })}
+                      </g>
+                    )}
+
+                    {/* Front screen sits beyond Row 1 and the wheelchair row. */}
                     <rect
                       x={gridLeft + 14}
-                      y={gridTop + gridHeight + 10}
+                      y={screenY}
                       width={gridWidth - 28}
                       height={4}
                       rx={2}
@@ -740,7 +796,7 @@ export default function SelectSeatsPage() {
                     />
                     <text
                       x={gridLeft + gridWidth / 2}
-                      y={gridTop + gridHeight + 30}
+                      y={screenY + 20}
                       textAnchor="middle"
                       className="svg-screen-label"
                     >
@@ -748,38 +804,6 @@ export default function SelectSeatsPage() {
                     </text>
                   </svg>
                 </div>
-                )}
-
-                {showSeatMap && wheelchairSpaces.length > 0 && (
-                  <section
-                    className="seats-wheelchair-section"
-                    aria-label="Wheelchair spaces"
-                  >
-                    <h3>Wheelchair spaces</h3>
-
-                    <div className="seats-wheelchair-grid">
-                      {wheelchairSpaces.map((seat) => (
-                        <button
-                          key={getSeatKey(seat.row, seat.number)}
-                          type="button"
-                          className={`seats-wheelchair-space seats-wheelchair-space--${seat.status}`}
-                          aria-label={`Wheelchair space ${formatSeatLabel(seat)} (${seat.status})`}
-                          aria-pressed={seat.status === "selected"}
-                          disabled={
-                            !canSelectSeats ||
-                            seat.status === "occupied"
-                          }
-                          onClick={() => handleToggleSeat(seat)}
-                        >
-                          {formatSeatLabel(seat)}
-                        </button>
-                      ))}
-                    </div>
-
-                    <p className="seats-helper-note">
-                      Select wheelchair spaces separately from regular seating.
-                    </p>
-                  </section>
                 )}
 
                 {/* Color Legend */}
@@ -806,8 +830,9 @@ export default function SelectSeatsPage() {
                 </div>
 
                 <p className="seats-helper-note">
-                  Yellow seats may leave a single seat isolated. Seat 1 is
-                  permanently reserved for the cinema owner.
+                  Wheelchair spaces W1–W10 are located at the front. Yellow
+                  seats may leave a single seat isolated. Seat 1 is permanently
+                  reserved for the cinema owner.
                 </p>
 
                 {hasGapWarning && (

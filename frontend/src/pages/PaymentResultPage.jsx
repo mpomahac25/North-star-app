@@ -249,7 +249,9 @@ function PaymentResultContent({ sessionId, cancelled, prepared }) {
                         <div className="result-detail-item">
                             <span className="result-detail-label">Payment date</span>
                             <span className="result-detail-value">
-                                {new Date(payment.paidAt).toLocaleDateString("fi-FI")}
+                                {new Date(payment.paidAt).toLocaleDateString("fi-FI", {
+                                    timeZone: "Europe/Helsinki",
+                                })}
                             </span>
                         </div>
                     )}

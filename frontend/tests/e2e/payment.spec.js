@@ -98,7 +98,7 @@ async function mockCustomer(page, user = null) {
 
 async function seedCheckout(page, items, prepared = null) {
     await page.addInitScript(({ items, prepared }) => {
-        if (window.location.origin !== "http://127.0.0.1:3000") {
+        if (window.location.hostname !== "127.0.0.1") {
             return;
         }
         if (sessionStorage.getItem("payment_test_seeded")) {

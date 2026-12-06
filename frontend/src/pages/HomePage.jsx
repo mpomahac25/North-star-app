@@ -210,9 +210,13 @@ export default function HomePage({ isLoggedIn, nickname }) {
       <section className="section-cinemas">
         <div className="section-header">
           <h2 className="section-title">Rio Movie Theaters</h2>
-          <span className="see-details">
+          <button
+            type="button"
+            className="see-details"
+            onClick={() => navigate("/explore")}
+          >
             See details <ArrowUpRight size={14} />
-          </span>
+          </button>
         </div>
 
                 <div className="cinema-list">
