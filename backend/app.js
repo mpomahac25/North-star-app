@@ -157,9 +157,11 @@ app.get("/api/movies", async (req, res) => {
 // Public users must only retrieve movies already stored in PostgreSQL.
 app.get("/api/movies/:id", async (req, res) => {
     const { id } = req.params;
-    const numericId = Number(id);
+    let newId;
 
     if (/^\d+$/.test(id)) {
+        const numericId = Number(id);
+
         if (!Number.isSafeInteger(numericId) || numericId < 1) {
             return res.status(400).json({
                 error: {
@@ -169,32 +171,12 @@ app.get("/api/movies/:id", async (req, res) => {
             });
         }
 
-        try {
-            const movie = await getMovie(numericId);
-
-            if (!movie) {
-                return res.status(404).json({
-                    error: {
-                        code: "MOVIE_NOT_FOUND",
-                        message: "Movie was not found.",
-                    },
-                });
-            }
-
-            return res.json(movie);
-        } catch (error) {
-            console.error("Could not read movie from PostgreSQL:", error);
-
-            return res.status(500).json({
-                error: {
-                    code: "MOVIE_CATALOG_READ_FAILED",
-                    message: "Could not load movie from the database.",
-                },
-            });
-        }
+        newId = numericId;
     }
-
-    if (!/^tt\d+$/.test(id)) {
+    else if (!/^tt\d+$/.test(id)) {
+        newId = id;
+    }
+    else {
         return res.status(400).json({
             error: {
                 code: "INVALID_MOVIE_ID",
@@ -204,7 +186,14 @@ app.get("/api/movies/:id", async (req, res) => {
     }
 
     try {
-        const movie = await getStoredMovieByImdbId(id);
+        let movie;
+
+        if (typeof newId === "number") {
+            movie = getMovie(movie);
+        }
+        else {
+            movie = await getStoredMovieByImdbId(id);
+        }
 
         if (!movie) {
             return res.status(404).json({
