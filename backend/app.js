@@ -173,7 +173,7 @@ app.get("/api/movies/:id", async (req, res) => {
 
         newId = numericId;
     }
-    else if (!/^tt\d+$/.test(id)) {
+    else if (/^tt\d+$/.test(id)) {
         newId = id;
     }
     else {
@@ -189,10 +189,10 @@ app.get("/api/movies/:id", async (req, res) => {
         let movie;
 
         if (typeof newId === "number") {
-            movie = getMovie(movie);
+            movie = await getMovie(newId);
         }
         else {
-            movie = await getStoredMovieByImdbId(id);
+            movie = await getStoredMovieByImdbId(newId);
         }
 
         if (!movie) {
