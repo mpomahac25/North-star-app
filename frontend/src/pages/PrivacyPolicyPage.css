@@ -1,0 +1,139 @@
+.privacy-policy-page {
+    width: 100%;
+    max-width: 1000px;
+    margin: 0 auto;
+    padding: 24px 20px 104px;
+    color: var(--text-main);
+    text-align: left;
+}
+
+/* Page heading */
+
+.privacy-policy-header {
+    margin-bottom: 24px;
+}
+
+    .privacy-policy-header h1 {
+        font-size: clamp(24px, 3vw, 32px);
+        font-weight: 700;
+        line-height: 1.3;
+        color: var(--text-main);
+    }
+
+.privacy-policy-updated {
+    margin-top: 8px;
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--text-muted);
+}
+
+/* Policy content */
+
+.privacy-policy-content {
+    padding: 20px;
+    background-color: var(--bg-card);
+    border: 1px solid var(--bg-card-border);
+    border-radius: 12px;
+    font-size: 14px;
+    line-height: 1.75;
+    overflow-wrap: anywhere;
+}
+
+    .privacy-policy-content p {
+        margin-bottom: 12px;
+    }
+
+    .privacy-policy-content strong {
+        font-weight: 600;
+        color: var(--text-main);
+    }
+
+    /* Numbered sections */
+
+    .privacy-policy-content section {
+        margin-top: 28px;
+        padding-top: 24px;
+        border-top: 1px solid var(--bg-card-border);
+    }
+
+    .privacy-policy-content h2 {
+        margin-bottom: 14px;
+        font-size: 18px;
+        font-weight: 600;
+        line-height: 1.4;
+        color: var(--text-main);
+    }
+
+    .privacy-policy-content h3 {
+        margin-top: 20px;
+        margin-bottom: 8px;
+        font-size: 15px;
+        font-weight: 600;
+        line-height: 1.5;
+        color: var(--gold-warm);
+    }
+
+    /* Lists */
+
+    .privacy-policy-content ul {
+        margin-bottom: 14px;
+        padding-left: 24px;
+        list-style-type: disc;
+    }
+
+    .privacy-policy-content li {
+        padding-left: 2px;
+        margin-bottom: 4px;
+    }
+
+        .privacy-policy-content li::marker {
+            color: var(--text-muted);
+        }
+
+    /* Links */
+
+    .privacy-policy-content a {
+        color: var(--gold-warm);
+        text-decoration: underline;
+        text-underline-offset: 3px;
+        transition: color 0.2s ease;
+    }
+
+        .privacy-policy-content a:hover {
+            color: var(--text-main);
+        }
+
+        .privacy-policy-content a:focus-visible {
+            outline: 2px solid var(--gold-warm);
+            outline-offset: 3px;
+            border-radius: 2px;
+        }
+
+    /* Remove unnecessary spacing at the end of content blocks */
+
+    .privacy-policy-content > :last-child,
+    .privacy-policy-content section > :last-child,
+    .privacy-policy-content li:last-child {
+        margin-bottom: 0;
+    }
+
+/* Desktop layout */
+
+@media (min-width: 768px) {
+    .privacy-policy-page {
+        padding: 32px 32px 60px;
+    }
+
+    .privacy-policy-content {
+        padding: 32px;
+        font-size: 15px;
+    }
+
+        .privacy-policy-content h2 {
+            font-size: 20px;
+        }
+
+        .privacy-policy-content h3 {
+            font-size: 16px;
+        }
+}
