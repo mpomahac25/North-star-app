@@ -15,6 +15,7 @@ import {
     Ticket,
     Users,
 } from "lucide-react";
+import { fetchMovieDetails, fetchMovieScreenings } from "../api";
 import { formatDate } from "../utils/dateFormat";
 import "./DetailsPage.css";
 
@@ -85,17 +86,7 @@ export default function DetailsPage() {
             setIsSynopsisExpanded(false);
 
             try {
-                const safeId = encodeURIComponent(id || "");
-                const response = await fetch(`/api/movies/${safeId}`, {
-                    signal: controller.signal,
-                });
-                const data = await response.json();
-
-                if (!response.ok) {
-                    throw new Error(
-                        data.error?.message || data.error || "Could not load movie details.",
-                    );
-                }
+                const data = await fetchMovieDetails(id || "", controller.signal);
 
                 setMovie({
                     id: data.id ?? id,
@@ -114,23 +105,17 @@ export default function DetailsPage() {
                             : null,
                     ),
                     rating: data.imdbRating ?? "N/A",
-                    votes:
-                        data.imdbVotes == null
-                            ? ""
-                            : data.imdbVotes.toLocaleString("en-US"),
+                    votes: data.imdbVotes == null ? "" : data.imdbVotes.toLocaleString("en-US"),
                     language: cleanValue(data.languages?.join(", ")),
                     country: cleanValue(data.country),
                     awards: cleanValue(data.awards, "No awards listed"),
                     boxOffice: cleanValue(data.boxOffice, ""),
-                    synopsis: cleanValue(
-                        data.description,
-                        "No synopsis available for this movie.",
-                    ),
+                    synopsis: cleanValue(data.description, "No synopsis available for this movie."),
                 });
             } catch (requestError) {
                 if (requestError.name !== "AbortError") {
-                    setError(requestError.message || "Could not load movie details.");
                     setMovie(null);
+                    setError(requestError.message || "Could not load movie details.");
                 }
             } finally {
                 if (!controller.signal.aborted) {
@@ -140,6 +125,7 @@ export default function DetailsPage() {
         }
 
         loadMovieDetails();
+
         return () => controller.abort();
     }, [id]);
 
@@ -162,13 +148,9 @@ export default function DetailsPage() {
                     throw new Error("Invalid movie ID.");
                 }
 
-                const response = await fetch(`/api/movies/${movieId}/screenings`, {
-                    signal: controller.signal,
-                });
+                const data = await fetchMovieScreenings(movieId, controller.signal);
 
-                const data = await response.json();
-
-                if (!response.ok || !Array.isArray(data)) {
+                if (!Array.isArray(data)) {
                     throw new Error("Could not load upcoming screenings.");
                 }
 
@@ -461,33 +443,46 @@ export default function DetailsPage() {
                                         <p role="alert">{screeningsError}</p>
                                     )}
 
-                                    {!isLoadingScreenings && !screeningsError && screenings.length === 0 && (
-                                        <p>No upcoming screenings scheduled.</p>
-                                    )}
+                                    {!isLoadingScreenings &&
+                                        !screeningsError &&
+                                        screenings.length === 0 && (
+                                            <p>No upcoming screenings scheduled.</p>
+                                        )}
 
-                                    {!isLoadingScreenings && !screeningsError && screenings.length > 0 && (
-                                        <div className="details-facts-grid">
-                                            {screenings.map((screening) => (
-                                                <div className="details-fact-card" key={screening.id}>
-                                                    <MapPin size={16} color="var(--gold-warm)" />
+                                    {!isLoadingScreenings &&
+                                        !screeningsError &&
+                                        screenings.length > 0 && (
+                                            <div className="details-facts-grid">
+                                                {screenings.map((screening) => (
+                                                    <div
+                                                        className="details-fact-card"
+                                                        key={screening.id}
+                                                    >
+                                                        <MapPin
+                                                            size={16}
+                                                            color="var(--gold-warm)"
+                                                        />
 
-                                                    <div>
-                                                        <span className="details-fact-label">
-                                                            {screening.theatreName} · {screening.city}
-                                                        </span>
+                                                        <div>
+                                                            <span className="details-fact-label">
+                                                                {screening.theatreName} ·{" "}
+                                                                {screening.city}
+                                                            </span>
 
-                                                        <p className="details-fact-value">
-                                                            {formatScreeningTime(screening.startTime)}
-                                                        </p>
+                                                            <p className="details-fact-value">
+                                                                {formatScreeningTime(
+                                                                    screening.startTime,
+                                                                )}
+                                                            </p>
 
-                                                        <span className="details-fact-label">
-                                                            {screening.roomName}
-                                                        </span>
+                                                            <span className="details-fact-label">
+                                                                {screening.roomName}
+                                                            </span>
+                                                        </div>
                                                     </div>
-                                                </div>
-                                            ))}
-                                        </div>
-                                    )}
+                                                ))}
+                                            </div>
+                                        )}
                                 </div>
 
                                 {/* Mobile Primary CTA Buttons */}
@@ -533,22 +528,24 @@ export default function DetailsPage() {
 
                                     {screenings.length > 0 ? (
                                         <div className="booking-location-pills">
-                                            {[...new Set(screenings.map((screening) => screening.city))].map(
-                                                (city) => (
-                                                    <span className="booking-location-pill" key={city}>
-                                                        <MapPin size={13} color="var(--gold-warm)" />
-                                                        {city}
-                                                    </span>
+                                            {[
+                                                ...new Set(
+                                                    screenings.map((screening) => screening.city),
                                                 ),
-                                            )}
+                                            ].map((city) => (
+                                                <span className="booking-location-pill" key={city}>
+                                                    <MapPin size={13} color="var(--gold-warm)" />
+                                                    {city}
+                                                </span>
+                                            ))}
                                         </div>
                                     ) : (
                                         <p className="booking-card-caption">
                                             {isLoadingScreenings
                                                 ? "Checking screening availability..."
                                                 : screeningsError
-                                                    ? "Screening information is unavailable."
-                                                    : "No upcoming screenings scheduled."}
+                                                  ? "Screening information is unavailable."
+                                                  : "No upcoming screenings scheduled."}
                                         </p>
                                     )}
                                 </div>

@@ -313,11 +313,11 @@
 }
 
 /* CTA Buttons */
-.details-mobile-cta {
+.details-mobile-cta.mobile-only {
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    margin-top: 12px;
+    gap: 14px;
+    margin-top: 14px;
 }
 
 .details-cta-btn {
@@ -384,7 +384,8 @@
         gap: 28px;
     }
 
-    .mobile-only {
+    .mobile-only,
+    .details-mobile-cta.mobile-only {
         display: none;
     }
 
