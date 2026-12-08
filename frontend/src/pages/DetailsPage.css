@@ -598,16 +598,4 @@
         text-align: center;
         color: var(--text-muted-dark);
     }
-
-    /* Bottom Footer */
-    .details-footer {
-        margin-top: 24px;
-        padding-top: 20px;
-        border-top: 1px solid var(--bg-card-border);
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        font-size: 12px;
-        color: var(--text-muted-dark);
-    }
 }

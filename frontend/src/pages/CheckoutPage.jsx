@@ -1,14 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import {
-    ArrowLeft,
-    CreditCard,
-    ExternalLink,
-    Film,
-    Lock,
-    ShieldCheck,
-    Ticket,
-} from "lucide-react";
+import { ArrowLeft, CreditCard, ExternalLink, Film, Lock, ShieldCheck, Ticket } from "lucide-react";
 import {
     cancelBooking,
     createBookingBatch,
@@ -28,10 +20,7 @@ import {
     savePreparedCart,
     validatePaymentResponse,
 } from "../utils/cartBookingStorage";
-import {
-    prepareExistingReservation,
-    validateBookingResponse,
-} from "../utils/bookingCheckout";
+import { prepareExistingReservation, validateBookingResponse } from "../utils/bookingCheckout";
 import { formatSeatLabel, formatSeatSummary } from "../utils/seatMapLayout";
 import "./CheckoutPage.css";
 
@@ -89,7 +78,9 @@ function CheckoutSummary({ items, bookings, totalCents, isFinal }) {
             {items.length > 0 ? (
                 <ul className="summary-item-list">
                     {items.map((item) => {
-                        const booking = bookingsById.get(item.id) ?? bookingsByScreening.get(String(item.screeningId));
+                        const booking =
+                            bookingsById.get(item.id) ??
+                            bookingsByScreening.get(String(item.screeningId));
 
                         return (
                             <li className="summary-item" key={item.id}>
@@ -105,7 +96,9 @@ function CheckoutSummary({ items, bookings, totalCents, isFinal }) {
                                             {" \u00b7 "}
                                             {item.showtime}
                                         </p>
-                                        <p className="summary-item-meta">{formatSeatSummary(item.seats)}</p>
+                                        <p className="summary-item-meta">
+                                            {formatSeatSummary(item.seats)}
+                                        </p>
 
                                         {booking?.tickets.map((ticket) => (
                                             <p
@@ -116,7 +109,9 @@ function CheckoutSummary({ items, bookings, totalCents, isFinal }) {
                                                     ? `Wheelchair space ${formatSeatLabel(ticket)}`
                                                     : `Seat ${formatSeatLabel(ticket)}`}
                                                 : {ticket.ticketType}
-                                                {ticket.discountType ? ` (${ticket.discountType} discount)` : ""}
+                                                {ticket.discountType
+                                                    ? ` (${ticket.discountType} discount)`
+                                                    : ""}
                                                 {" - "}
                                                 {formatCurrencyCents(ticket.priceCents)}
                                             </p>
@@ -124,7 +119,10 @@ function CheckoutSummary({ items, bookings, totalCents, isFinal }) {
 
                                         {booking?.reservationExpiresAt && (
                                             <p className="summary-item-meta">
-                                                Pay before {new Date(booking.reservationExpiresAt).toLocaleString("fi-FI")}
+                                                Pay before{" "}
+                                                {new Date(
+                                                    booking.reservationExpiresAt,
+                                                ).toLocaleString("fi-FI")}
                                             </p>
                                         )}
                                     </div>
@@ -145,7 +143,9 @@ function CheckoutSummary({ items, bookings, totalCents, isFinal }) {
 
             <div className="summary-divider" />
             <div className="summary-total-row">
-                <span className="summary-total-label">{isFinal ? "Final total" : "Estimated total"}</span>
+                <span className="summary-total-label">
+                    {isFinal ? "Final total" : "Estimated total"}
+                </span>
                 <span className="summary-total-value">{formatCurrencyCents(totalCents)}</span>
             </div>
             <p className="summary-footnote">
@@ -182,18 +182,21 @@ export default function CheckoutPage({ user, authState }) {
     const preparedForCustomer = authReady && prepared?.customerKey === customerKey;
     const paymentStarted = Boolean(prepared?.paymentStarted || prepared?.payment);
     const fromReservation = prepared?.origin === "reservation";
-    const requestedReservationMatches = !reservationRequested || prepared?.bookings.some(
-        (booking) => booking.bookingId === requestedBookingId,
-    );
-    const matchingPreparation = preparedForCustomer && requestedReservationMatches && (
-        fromReservation || prepared.selectionKey === getCartSelectionKey(cart.items)
-    );
-    const activeCheckout = preparedForCustomer && requestedReservationMatches && (
-        matchingPreparation || paymentStarted
-    ) ? prepared : null;
-    const completedReservation = authReady && reservation?.customerKey === customerKey
-        ? reservation
-        : null;
+    const requestedReservationMatches =
+        !reservationRequested ||
+        prepared?.bookings.some((booking) => booking.bookingId === requestedBookingId);
+    const matchingPreparation =
+        preparedForCustomer &&
+        requestedReservationMatches &&
+        (fromReservation || prepared.selectionKey === getCartSelectionKey(cart.items));
+    const activeCheckout =
+        preparedForCustomer &&
+        requestedReservationMatches &&
+        (matchingPreparation || paymentStarted)
+            ? prepared
+            : null;
+    const completedReservation =
+        authReady && reservation?.customerKey === customerKey ? reservation : null;
     const confirmed = completedReservation ?? activeCheckout;
     const items = confirmed?.items ?? (reservationRequested ? [] : cart.items);
     const bookings = confirmed?.bookings ?? [];
@@ -203,26 +206,16 @@ export default function CheckoutPage({ user, authState }) {
     const contactEmail = user?.email ?? (preparedForCustomer ? prepared.email : guestEmail);
     const isSubmitting = operation !== null;
 
-    const canPrepare = (
+    const canPrepare =
         authReady &&
         !cart.storageUnavailable &&
         !isSubmitting &&
         !reservationRequested &&
         !prepared &&
         !reservation &&
-        items.length > 0
-    );
-    const canPay = Boolean(
-        activeCheckout &&
-        activeCheckout.selectionKey !== null &&
-        !isSubmitting
-    );
-    const canRelease = (
-        preparedForCustomer &&
-        !paymentStarted &&
-        !fromReservation &&
-        !isSubmitting
-    );
+        items.length > 0;
+    const canPay = Boolean(activeCheckout && activeCheckout.selectionKey !== null && !isSubmitting);
+    const canRelease = preparedForCustomer && !paymentStarted && !fromReservation && !isSubmitting;
 
     useEffect(() => {
         mountedRef.current = true;
@@ -252,27 +245,40 @@ export default function CheckoutPage({ user, authState }) {
         }
 
         const remaining = Date.parse(prepared.holdExpiresAt) - Date.now();
-        const timer = window.setTimeout(() => {
-            // Payment creation can begin just as the original hold expires.
-            // The persisted record is updated before that request is sent.
-            const current = loadPreparedCart();
+        const timer = window.setTimeout(
+            () => {
+                // Payment creation can begin just as the original hold expires.
+                // The persisted record is updated before that request is sent.
+                const current = loadPreparedCart();
 
-            if (current?.paymentStarted || current?.payment || current?.origin === "reservation") {
-                return;
-            }
+                if (
+                    current?.paymentStarted ||
+                    current?.payment ||
+                    current?.origin === "reservation"
+                ) {
+                    return;
+                }
 
-            if (!current) {
-                savePreparedCart(null);
-                setPrepared(null);
-                setErrorMessage("Your seat hold has expired. Please reserve your seats again.");
-            }
-        }, Math.max(0, remaining));
+                if (!current) {
+                    savePreparedCart(null);
+                    setPrepared(null);
+                    setErrorMessage("Your seat hold has expired. Please reserve your seats again.");
+                }
+            },
+            Math.max(0, remaining),
+        );
 
         return () => window.clearTimeout(timer);
     }, [prepared, paymentStarted, fromReservation]);
 
     useEffect(() => {
-        if (!reservationRequested || !isValidBookingId(requestedBookingId) || !user || prepared || !authReady) {
+        if (
+            !reservationRequested ||
+            !isValidBookingId(requestedBookingId) ||
+            !user ||
+            prepared ||
+            !authReady
+        ) {
             return;
         }
 
@@ -281,7 +287,9 @@ export default function CheckoutPage({ user, authState }) {
         async function loadReservation() {
             try {
                 const result = await fetchCustomerBookings(controller.signal);
-                const booking = result.bookings?.find((item) => item.bookingId === requestedBookingId);
+                const booking = result.bookings?.find(
+                    (item) => item.bookingId === requestedBookingId,
+                );
 
                 if (!booking) {
                     throw new Error("This reservation was not found in your account.");
@@ -334,7 +342,9 @@ export default function CheckoutPage({ user, authState }) {
         }
 
         if (mode === "pay_later" && (!user || ticketCount > 6)) {
-            setErrorMessage("Pay-later reservations require an account and no more than six tickets.");
+            setErrorMessage(
+                "Pay-later reservations require an account and no more than six tickets.",
+            );
             return;
         }
 
@@ -376,7 +386,9 @@ export default function CheckoutPage({ user, authState }) {
                 setReservation(record);
 
                 if (!removeBookedCartItems(result.bookings)) {
-                    setErrorMessage("Your reservation succeeded, but the shopping cart could not be updated.");
+                    setErrorMessage(
+                        "Your reservation succeeded, but the shopping cart could not be updated.",
+                    );
                 }
 
                 return;
@@ -385,7 +397,9 @@ export default function CheckoutPage({ user, authState }) {
             setPrepared(record);
 
             if (!savePreparedCart(record)) {
-                setErrorMessage("Your seats were reserved, but browser storage failed. Keep this page open or release your seats.");
+                setErrorMessage(
+                    "Your seats were reserved, but browser storage failed. Keep this page open or release your seats.",
+                );
             }
         } catch (error) {
             setErrorMessage(error.message || "Could not reserve your seats.");
@@ -406,23 +420,37 @@ export default function CheckoutPage({ user, authState }) {
 
         try {
             const results = await Promise.allSettled(
-                prepared.bookings.map((booking) => cancelBooking(booking.bookingId, booking.bookingAccessToken)),
+                prepared.bookings.map((booking) =>
+                    cancelBooking(booking.bookingId, booking.bookingAccessToken),
+                ),
             );
-            const remaining = prepared.bookings.filter((_, index) => results[index].status === "rejected");
+            const remaining = prepared.bookings.filter(
+                (_, index) => results[index].status === "rejected",
+            );
             const holdStillActive = Date.parse(prepared.holdExpiresAt) > Date.now();
-            const next = remaining.length && holdStillActive ? {
-                ...prepared,
-                selectionKey: null,
-                bookings: remaining,
-                amountCents: remaining.reduce((total, booking) => total + booking.amountCents, 0),
-            } : null;
+            const next =
+                remaining.length && holdStillActive
+                    ? {
+                          ...prepared,
+                          selectionKey: null,
+                          bookings: remaining,
+                          amountCents: remaining.reduce(
+                              (total, booking) => total + booking.amountCents,
+                              0,
+                          ),
+                      }
+                    : null;
 
             setPrepared(next);
 
             if (!savePreparedCart(next)) {
-                setErrorMessage("Browser storage could not be updated. Please reload before starting another checkout.");
+                setErrorMessage(
+                    "Browser storage could not be updated. Please reload before starting another checkout.",
+                );
             } else if (next) {
-                setErrorMessage("Some seats could not be released. You may retry or allow the remaining hold to expire.");
+                setErrorMessage(
+                    "Some seats could not be released. You may retry or allow the remaining hold to expire.",
+                );
             }
         } finally {
             busyRef.current = false;
@@ -461,7 +489,10 @@ export default function CheckoutPage({ user, authState }) {
                     sessionId,
                 });
 
-                if (status.status !== "pending_payment" || Date.parse(status.paymentExpiresAt) <= Date.now()) {
+                if (
+                    status.status !== "pending_payment" ||
+                    Date.parse(status.paymentExpiresAt) <= Date.now()
+                ) {
                     if (mountedRef.current) {
                         navigate(getPaymentResultUrl(sessionId));
                     }
@@ -486,7 +517,9 @@ export default function CheckoutPage({ user, authState }) {
             setPrepared(updated);
 
             if (!savePreparedCart(updated)) {
-                throw new Error("Could not save your payment reference. Please retry without leaving this page.");
+                throw new Error(
+                    "Could not save your payment reference. Please retry without leaving this page.",
+                );
             }
 
             if (mountedRef.current) {
@@ -496,33 +529,34 @@ export default function CheckoutPage({ user, authState }) {
         } catch (error) {
             // A definite validation rejection on the first attempt means no
             // payment was created. Network and server errors are ambiguous.
-            const rejectedBeforeCreation = !paymentStarted && (
-                [400, 403, 404].includes(error.status) ||
-                [
-                    "BOOKING_NOT_AVAILABLE",
-                    "SELECTION_EXPIRED",
-                    "RESERVATION_DEADLINE_PASSED",
-                    "SCREENING_STARTED",
-                ].includes(error.code)
-            );
+            const rejectedBeforeCreation =
+                !paymentStarted &&
+                ([400, 403, 404].includes(error.status) ||
+                    [
+                        "BOOKING_NOT_AVAILABLE",
+                        "SELECTION_EXPIRED",
+                        "RESERVATION_DEADLINE_PASSED",
+                        "SCREENING_STARTED",
+                    ].includes(error.code));
 
             if (rejectedBeforeCreation && savePreparedCart(prepared)) {
                 setPrepared(prepared);
             }
 
-            const expiredWithoutReference = (
+            const expiredWithoutReference =
                 paymentStarted &&
                 !prepared.payment &&
                 [
                     "PAYMENT_WINDOW_EXPIRED",
                     "BOOKING_NOT_AVAILABLE",
                     "PAYMENT_ATTEMPT_FINISHED",
-                ].includes(error.code)
-            );
+                ].includes(error.code);
 
-            setErrorMessage(expiredWithoutReference
-                ? "The payment could not be recovered automatically. Contact the cinema with your booking references before starting another purchase."
-                : error.message || "Could not start payment. Retry this checkout before reserving again."
+            setErrorMessage(
+                expiredWithoutReference
+                    ? "The payment could not be recovered automatically. Contact the cinema with your booking references before starting another purchase."
+                    : error.message ||
+                          "Could not start payment. Retry this checkout before reserving again.",
             );
         } finally {
             if (!redirecting) {
@@ -562,12 +596,18 @@ export default function CheckoutPage({ user, authState }) {
                             <span className="checkout-step-num">01</span>
                             <span>Cart</span>
                         </li>
-                        <li className="checkout-step-divider" aria-hidden="true">/</li>
-                        <li className={`checkout-step ${completedReservation ? "completed" : "active"}`}>
+                        <li className="checkout-step-divider" aria-hidden="true">
+                            /
+                        </li>
+                        <li
+                            className={`checkout-step ${completedReservation ? "completed" : "active"}`}
+                        >
                             <span className="checkout-step-num">02</span>
                             <span>Payment</span>
                         </li>
-                        <li className="checkout-step-divider" aria-hidden="true">/</li>
+                        <li className="checkout-step-divider" aria-hidden="true">
+                            /
+                        </li>
                         <li className={`checkout-step ${completedReservation ? "active" : ""}`}>
                             <span className="checkout-step-num">03</span>
                             <span>Confirmation</span>
@@ -579,7 +619,9 @@ export default function CheckoutPage({ user, authState }) {
                     <h1 className="payment-title">
                         {completedReservation ? "Reservation confirmed" : "Complete your payment"}
                     </h1>
-                    <p className="payment-subtitle">Reserve your seats and review the final ticket prices.</p>
+                    <p className="payment-subtitle">
+                        Reserve your seats and review the final ticket prices.
+                    </p>
                 </header>
 
                 {errorMessage && (
@@ -606,7 +648,9 @@ export default function CheckoutPage({ user, authState }) {
                             </div>
                             <div>
                                 <h2 className="payment-card-title">Booking details</h2>
-                                <p className="payment-card-caption">Review your reservation before payment.</p>
+                                <p className="payment-card-caption">
+                                    Review your reservation before payment.
+                                </p>
                             </div>
                         </div>
                         <form
@@ -650,14 +694,18 @@ export default function CheckoutPage({ user, authState }) {
                                     aria-labelledby="checkout-booking-id-label"
                                 >
                                     {bookings.length
-                                        ? bookings.map((booking) => `#${booking.bookingId}`).join(", ")
+                                        ? bookings
+                                              .map((booking) => `#${booking.bookingId}`)
+                                              .join(", ")
                                         : "No active booking"}
                                 </div>
                             </div>
 
                             {!prepared && !reservation && !reservationRequested && (
                                 <div className="payment-alert payment-alert-warning" role="status">
-                                    {items.length ? "Your seats have not been reserved yet." : "Your cart is empty."}
+                                    {items.length
+                                        ? "Your seats have not been reserved yet."
+                                        : "Your cart is empty."}
                                 </div>
                             )}
                             {reservationRequested && !prepared && (
@@ -665,13 +713,14 @@ export default function CheckoutPage({ user, authState }) {
                                     {!isValidBookingId(requestedBookingId)
                                         ? "A valid reservation reference is required."
                                         : authState === "signed-out"
-                                            ? "Sign in to pay for an existing reservation."
-                                            : reservationError || "Checking your reservation..."}
+                                          ? "Sign in to pay for an existing reservation."
+                                          : reservationError || "Checking your reservation..."}
                                 </div>
                             )}
                             {activeCheckout && !paymentStarted && !fromReservation && (
                                 <div className="payment-alert payment-alert-success" role="status">
-                                    Seats reserved until {new Date(prepared.holdExpiresAt).toLocaleTimeString("fi-FI")}.
+                                    Seats reserved until{" "}
+                                    {new Date(prepared.holdExpiresAt).toLocaleTimeString("fi-FI")}.
                                     Review your final ticket prices.
                                 </div>
                             )}
@@ -688,15 +737,18 @@ export default function CheckoutPage({ user, authState }) {
                                 </div>
                             )}
                             {activeCheckout && !matchingPreparation && paymentStarted && (
-                                <p className="payment-hint">This checkout contains your previously reserved selection, not the updated cart.</p>
+                                <p className="payment-hint">
+                                    This checkout contains your previously reserved selection, not
+                                    the updated cart.
+                                </p>
                             )}
                             {prepared && authReady && !activeCheckout && (
                                 <div className="payment-alert payment-alert-warning" role="status">
                                     {!preparedForCustomer
                                         ? "An existing checkout belongs to another customer session. Return to that session to resolve it."
                                         : !requestedReservationMatches
-                                            ? "Another checkout is already in progress. Resolve it before paying this reservation."
-                                            : "Your cart has changed since your seats were reserved. Release the existing seats before continuing."}
+                                          ? "Another checkout is already in progress. Resolve it before paying this reservation."
+                                          : "Your cart has changed since your seats were reserved. Release the existing seats before continuing."}
                                     {preparedForCustomer && !requestedReservationMatches && (
                                         <Link to="/checkout" className="payment-btn-secondary">
                                             Open existing checkout
@@ -706,14 +758,21 @@ export default function CheckoutPage({ user, authState }) {
                             )}
                             {completedReservation && (
                                 <div className="payment-alert payment-alert-success" role="status">
-                                    Your reservation was successful. Payment is required at least two hours before each screening.
+                                    Your reservation was successful. Payment is required at least
+                                    two hours before each screening.
                                 </div>
                             )}
 
                             {!prepared && !reservation && !reservationRequested && (
                                 <>
-                                    <button className="payment-btn-primary" type="submit" disabled={!canPrepare}>
-                                        {operation === "reserve" ? "Reserving seats..." : "Reserve seats"}
+                                    <button
+                                        className="payment-btn-primary"
+                                        type="submit"
+                                        disabled={!canPrepare}
+                                    >
+                                        {operation === "reserve"
+                                            ? "Reserving seats..."
+                                            : "Reserve seats"}
                                     </button>
                                     {user && (
                                         <button
@@ -727,7 +786,8 @@ export default function CheckoutPage({ user, authState }) {
                                     )}
                                     {user && ticketCount > 6 && (
                                         <p className="payment-hint">
-                                            Purchases exceeding six tickets require immediate payment.
+                                            Purchases exceeding six tickets require immediate
+                                            payment.
                                         </p>
                                     )}
                                 </>
@@ -754,17 +814,28 @@ export default function CheckoutPage({ user, authState }) {
                             )}
 
                             {completedReservation ? (
-                                <Link to="/profile" className="payment-btn-primary">View your reservations</Link>
+                                <Link to="/profile" className="payment-btn-primary">
+                                    View your reservations
+                                </Link>
                             ) : (
                                 <>
                                     <div className="stripe-security-box">
                                         <div className="stripe-security-row">
                                             <Lock size={16} className="stripe-security-icon" />
-                                            <span>Card details are entered only on Stripe&apos;s secure checkout page.</span>
+                                            <span>
+                                                Card details are entered only on Stripe&apos;s
+                                                secure checkout page.
+                                            </span>
                                         </div>
                                         <div className="stripe-security-row">
-                                            <ShieldCheck size={16} className="stripe-security-icon" />
-                                            <span>The booking service verifies your seats and final ticket prices.</span>
+                                            <ShieldCheck
+                                                size={16}
+                                                className="stripe-security-icon"
+                                            />
+                                            <span>
+                                                The booking service verifies your seats and final
+                                                ticket prices.
+                                            </span>
                                         </div>
                                     </div>
                                     <button
@@ -779,13 +850,16 @@ export default function CheckoutPage({ user, authState }) {
                                     {activeCheckout?.payment && (
                                         <Link
                                             className="payment-btn-secondary"
-                                            to={getPaymentResultUrl(activeCheckout.payment.stripeSessionId)}
+                                            to={getPaymentResultUrl(
+                                                activeCheckout.payment.stripeSessionId,
+                                            )}
                                         >
                                             Check payment status
                                         </Link>
                                     )}
                                     <p className="stripe-powered-note">
-                                        Payments powered by <strong>Stripe</strong> - Test sandbox mode
+                                        Payments powered by <strong>Stripe</strong> - Test sandbox
+                                        mode
                                     </p>
                                 </>
                             )}
@@ -799,10 +873,6 @@ export default function CheckoutPage({ user, authState }) {
                         isFinal={Boolean(confirmed)}
                     />
                 </div>
-                <footer className="payment-footer">
-                    <span>Rio Cinema</span>
-                    <span>Made for the big screen.</span>
-                </footer>
             </div>
         </div>
     );

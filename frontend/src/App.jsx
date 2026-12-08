@@ -1,10 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import {
-    BrowserRouter as Router,
-    Routes,
-    Route,
-    Navigate,
-} from "react-router-dom";
+import { BrowserRouter as Router, Routes, Route, Navigate } from "react-router-dom";
 import HomePage from "./pages/HomePage";
 import ExplorePage from "./pages/ExplorePage";
 import DetailsPage from "./pages/DetailsPage";
@@ -19,6 +14,7 @@ import PaymentResultPage from "./pages/PaymentResultPage";
 import ProfilePage from "./pages/ProfilePage";
 import TopNav from "./components/layout/TopNav";
 import BottomNav from "./components/layout/BottomNav";
+import Footer from "./components/layout/Footer";
 
 export default function App() {
     const [user, setUser] = useState(null);
@@ -29,9 +25,7 @@ export default function App() {
     const googleFallback = user?.email?.split("@")[0];
     const nickname =
         user?.displayName ||
-        (user?.username && !user.username.startsWith("google_")
-            ? user.username
-            : googleFallback) ||
+        (user?.username && !user.username.startsWith("google_") ? user.username : googleFallback) ||
         null;
 
     useEffect(() => {
@@ -138,7 +132,10 @@ export default function App() {
                         element={<CheckoutPage user={user} authState={authState} />}
                     />
                     <Route path="/checkout/success" element={<PaymentResultPage key="success" />} />
-                    <Route path="/checkout/cancel" element={<PaymentResultPage key="cancel" cancelled />} />
+                    <Route
+                        path="/checkout/cancel"
+                        element={<PaymentResultPage key="cancel" cancelled />}
+                    />
                     <Route
                         path="/profile"
                         element={
@@ -165,6 +162,7 @@ export default function App() {
                     />
                 </Routes>
             </main>
+            <Footer />
             <BottomNav isAdmin={isAdmin} isLoggedIn={isLoggedIn} />
         </Router>
     );

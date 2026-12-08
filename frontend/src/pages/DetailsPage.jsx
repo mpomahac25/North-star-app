@@ -573,12 +573,6 @@ export default function DetailsPage() {
                                 <p className="booking-card-caption">Continue to seat selection</p>
                             </aside>
                         </div>
-
-                        {/* Figma Bottom Footer */}
-                        <footer className="details-footer desktop-only">
-                            <span>Rio Cinema</span>
-                            <span>Made for the big screen.</span>
-                        </footer>
                     </>
                 )}
             </div>
