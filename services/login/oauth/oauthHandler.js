@@ -121,6 +121,8 @@ export function createGoogleAuthHandlers() {
           email: claims.email,
           displayName:
             typeof claims.name === "string" ? claims.name.trim() || null : null,
+          avatarUrl:
+            typeof claims.picture === "string" ? claims.picture.trim() || null : null,
         });
         const session = await persistence.createSession(
           user.id,

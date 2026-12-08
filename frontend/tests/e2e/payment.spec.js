@@ -97,8 +97,9 @@ async function mockCustomer(page, user = null) {
 }
 
 async function seedCheckout(page, items, prepared = null) {
-    await page.addInitScript(({ items, prepared }) => {
-        if (window.location.hostname !== "127.0.0.1") {
+    const expectedOrigin = new URL(test.info().project.use.baseURL).origin;
+    await page.addInitScript(({ items, prepared, expectedOrigin }) => {
+        if (window.location.origin !== expectedOrigin) {
             return;
         }
         if (sessionStorage.getItem("payment_test_seeded")) {
@@ -111,7 +112,7 @@ async function seedCheckout(page, items, prepared = null) {
         if (prepared) {
             sessionStorage.setItem("rio_prepared_cart", JSON.stringify(prepared));
         }
-    }, { items, prepared });
+    }, { items, prepared, expectedOrigin });
 }
 
 async function mockStripe(page) {

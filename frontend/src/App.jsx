@@ -12,6 +12,8 @@ import SelectSeatsPage from "./pages/SelectSeatsPage";
 import CheckoutPage from "./pages/CheckoutPage";
 import PaymentResultPage from "./pages/PaymentResultPage";
 import ProfilePage from "./pages/ProfilePage";
+import PrivacyPolicyPage from "./pages/PrivacyPolicyPage";
+
 import TopNav from "./components/layout/TopNav";
 import BottomNav from "./components/layout/BottomNav";
 import Footer from "./components/layout/Footer";
@@ -95,6 +97,7 @@ export default function App() {
                     />
                     <Route path="/explore" element={<ExplorePage />} />
                     <Route path="/details/:id" element={<DetailsPage />} />
+                    <Route path="/privacy-policy" element={<PrivacyPolicyPage />} />
                     <Route
                         path="/admin"
                         element={
