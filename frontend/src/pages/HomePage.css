@@ -49,18 +49,21 @@
 }
 
 /* Search Bar */
-.search-bar {
+/* Search Bar */
+.search-bar,
+.search-bar.mobile-only {
     background-color: var(--search-bg);
     border-radius: 12px;
     display: flex;
     align-items: center;
     padding: 14px 18px;
-    gap: 12px;
+    gap: 16px;
     border: 1px solid var(--bg-card-border);
 }
 
 .search-icon {
     color: var(--text-muted-dark);
+    flex-shrink: 0;
 }
 
 .search-bar input {
@@ -69,9 +72,9 @@
     outline: none;
     color: var(--text-main);
     font-size: 14px;
-    width: 100%;
+    flex: 1;
+    min-width: 0;
 }
-
 .search-bar input::placeholder {
     color: var(--text-muted-dark);
     font-weight: 400;

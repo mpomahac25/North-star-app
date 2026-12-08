@@ -841,33 +841,6 @@
         padding: 28px 20px;
     }
 
-    .admin-row-actions {
-        display: inline-flex;
-        align-items: center;
-        gap: 14px;
-    }
-
-    .admin-action-link {
-        background: none;
-        border: none;
-        font-size: 13px;
-        font-weight: 600;
-        cursor: pointer;
-        padding: 0;
-    }
-
-    .admin-action-link.edit {
-        color: var(--gold-warm);
-    }
-
-    .admin-action-link.delete {
-        color: #f87171;
-    }
-
-    .admin-action-link:hover {
-        text-decoration: underline;
-    }
-
     .admin-workspace-grid {
         grid-template-columns: 1fr 1.35fr;
         gap: 24px;
@@ -898,6 +871,33 @@
     justify-content: space-between;
     gap: 12px;
     flex-wrap: wrap;
+}
+
+.admin-row-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 14px;
+}
+
+.admin-action-link {
+    background: none;
+    border: none;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    padding: 0;
+}
+
+.admin-action-link.edit {
+    color: var(--gold-warm);
+}
+
+.admin-action-link.delete {
+    color: #f87171;
+}
+
+.admin-action-link:hover {
+    text-decoration: underline;
 }
 
 .admin-room-list {
