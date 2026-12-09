@@ -1,6 +1,7 @@
 export function createSessionReadDao(db) {
   const sessionUserQuery = `SELECT u.id, u.username, u.email,
                                    u.display_name AS "displayName",
+                                   u.avatar_url AS "avatarUrl",
                                    u.pending_email AS "pendingEmail",
                                    u.is_admin AS "isAdmin",
                                    u.email_verified AS "emailVerified"
