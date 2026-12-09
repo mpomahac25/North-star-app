@@ -96,16 +96,6 @@
     margin-bottom: 16px;
 }
 
-.see-details {
-    font-size: 13px;
-    color: var(--gold-warm);
-    cursor: pointer;
-    font-weight: 500;
-    display: flex;
-    align-items: center;
-    gap: 4px;
-}
-
 .btn-explore-top {
     background-color: var(--red-velvet);
     color: var(--text-main);
@@ -272,10 +262,6 @@
     font-size: 13px;
     font-weight: 500;
     color: var(--text-main);
-}
-
-.card-arrow {
-    color: var(--text-muted-dark);
 }
 
 /* Desktop Styles (Screen widths >= 768px) */
