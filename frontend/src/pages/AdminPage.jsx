@@ -1625,11 +1625,6 @@ export default function AdminPage() {
                         </section>
                     </>
                 )}
-
-                <footer className="admin-footer">
-                    <span>Rio Cinema</span>
-                    <span>Made for the big screen.</span>
-                </footer>
             </div>
         </div>
     );

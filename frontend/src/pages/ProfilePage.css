@@ -343,16 +343,7 @@
   line-height: 1.5;
 }
 
-.profile-footer {
-  display: flex;
-  justify-content: space-between;
-  gap: 16px;
-  margin-top: 28px;
-  padding-top: 14px;
-  border-top: 1px solid var(--bg-card-border);
-  color: var(--text-muted-dark);
-  font-size: 10px;
-}
+
 
 .profile-dialog-backdrop {
   position: fixed;

@@ -920,7 +920,7 @@ test.describe("Explore Page", () => {
                     {
                         id: 9001,
                         imdbId: "tt9990001",
-                        title: "Featured Film",
+                        title: "Movie Featured Film",
                         releaseYear: 2026,
                         posterUrl: null,
                         screenings: [
@@ -931,6 +931,14 @@ test.describe("Explore Page", () => {
                                 city: "Oulu",
                             },
                         ],
+                    },
+                    {
+                        id: 9002,
+                        imdbId: "tt9990002",
+                        title: "Featured Film",
+                        releaseYear: 2026,
+                        posterUrl: null,
+                        screenings: [],
                     },
                 ]);
             },
@@ -952,7 +960,8 @@ test.describe("Explore Page", () => {
 
         await expect(cards).toHaveCount(1);
 
-        await expect(page.getByRole("heading", { name: "Featured Film" })).toBeVisible();
+        await expect(page.getByRole("heading", { name: "Movie Featured Film" })).toBeVisible();
+        await expect(page.getByRole("heading", { name: "Featured Film", exact: true })).toHaveCount(0);
 
         await expect(cards.locator(".screening-badge")).toHaveCount(1);
 
@@ -969,7 +978,7 @@ test.describe("Explore Page", () => {
 
         await expect(cards).toHaveCount(10);
 
-        await expect(page.getByRole("heading", { name: "Featured Film" })).toHaveCount(0);
+        await expect(page.getByRole("heading", { name: "Movie Featured Film" })).toHaveCount(0);
 
         await expect(pageButton(page, 2)).toBeVisible();
 

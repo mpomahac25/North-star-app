@@ -20,16 +20,9 @@ export default function HomePage({ isLoggedIn, nickname }) {
 
         async function loadFeaturedMovies() {
             try {
-                const response = await fetch("/api/movies?page=1&limit=8", {
+                const data = await apiRequest("/api/movies?page=1&limit=8", {
                     signal: controller.signal,
                 });
-                const data = await response.json();
-
-                if (!response.ok) {
-                    throw new Error(
-                        data.error?.message || "Could not load movies. Please try again later.",
-                    );
-                }
 
                 if (!Array.isArray(data.items)) {
                     throw new Error("Could not load movies. Please try again later.");

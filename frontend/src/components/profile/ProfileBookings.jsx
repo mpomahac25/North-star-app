@@ -24,7 +24,9 @@ const currencyFormatter = new Intl.NumberFormat("fi-FI", {
 
 function formatDate(value) {
     const date = new Date(value);
-    return date.toLocaleString("fi-FI");
+    return date.toLocaleString("fi-FI", {
+        timeZone: "Europe/Helsinki",
+    });
 }
 
 function seatLabel(seat) {

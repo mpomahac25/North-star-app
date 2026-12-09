@@ -699,18 +699,6 @@
     cursor: pointer;
 }
 
-/* Footer */
-.admin-footer {
-    margin-top: 16px;
-    padding-top: 20px;
-    border-top: 1px solid var(--bg-card-border);
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    font-size: 12px;
-    color: var(--text-muted-dark);
-}
-
 .text-gold {
     color: var(--gold-warm);
 }
@@ -854,12 +842,6 @@
     .admin-two-col-controls {
         grid-template-columns: 1fr 1fr;
         gap: 16px;
-    }
-
-    .admin-footer {
-        flex-direction: row;
-        justify-content: space-between;
-        align-items: center;
     }
 }
 

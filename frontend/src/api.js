@@ -248,12 +248,14 @@ function normalizeOmdbSearchItem(item) {
   };
 }
 
-export async function fetchMovieDetails(movieId) {
-  return apiRequest(`/api/movies/${encodeURIComponent(movieId)}`);
+export async function fetchMovieDetails(movieId, signal) {
+  return apiRequest(`/api/movies/${encodeURIComponent(movieId)}`, { signal });
 }
 
-export async function fetchMovieScreenings(movieId) {
-  return apiRequest(`/api/movies/${encodeURIComponent(movieId)}/screenings`);
+export async function fetchMovieScreenings(movieId, signal) {
+  return apiRequest(`/api/movies/${encodeURIComponent(movieId)}/screenings`, {
+    signal,
+  });
 }
 
 export async function fetchNowShowingMovies() {
