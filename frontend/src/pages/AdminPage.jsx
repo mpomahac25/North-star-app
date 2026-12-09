@@ -104,11 +104,7 @@ export default function AdminPage() {
     const todayIso = getLocalIsoDate(0);
     const tomorrowIso = getLocalIsoDate(1);
 
-    const syncSelectedLocationAndRoom = (
-        nextTheatres,
-        preferredCity,
-        preferredRoomId = null,
-    ) => {
+    const syncSelectedLocationAndRoom = (nextTheatres, preferredCity, preferredRoomId = null) => {
         if (!Array.isArray(nextTheatres) || nextTheatres.length === 0) {
             setSelectedLocation("");
             setSelectedRoomId(null);
@@ -119,13 +115,9 @@ export default function AdminPage() {
             ? preferredCity
             : nextTheatres[0].city;
 
-        const rooms = nextTheatres
-            .filter((t) => t.city === city)
-            .flatMap((t) => t.rooms || []);
+        const rooms = nextTheatres.filter((t) => t.city === city).flatMap((t) => t.rooms || []);
 
-        const preferredRoom = rooms.find(
-            (room) => room.id === Number(preferredRoomId),
-        );
+        const preferredRoom = rooms.find((room) => room.id === Number(preferredRoomId));
 
         setSelectedLocation(city);
         setSelectedRoomId(preferredRoom?.id ?? rooms[0]?.id ?? null);
@@ -211,13 +203,9 @@ export default function AdminPage() {
         setSelectedLocation(city);
 
         setSelectedRoomId((currentRoomId) => {
-            const exists = matchingRooms.some(
-                (room) => room.id === currentRoomId,
-            );
+            const exists = matchingRooms.some((room) => room.id === currentRoomId);
 
-            return exists
-                ? currentRoomId
-                : matchingRooms[0]?.id ?? null;
+            return exists ? currentRoomId : (matchingRooms[0]?.id ?? null);
         });
     };
 
@@ -240,8 +228,7 @@ export default function AdminPage() {
         const totalRevenue = filteredSales.reduce((sum, s) => sum + s.revenue, 0);
         const totalSeats = filteredSales.reduce((sum, s) => sum + s.seatsSold, 0);
 
-        const breakdownCities =
-            locationOptions.length > 0 ? locationOptions : ["Oulu", "Tampere"];
+        const breakdownCities = locationOptions.length > 0 ? locationOptions : ["Oulu", "Tampere"];
 
         const byCity = breakdownCities.map((city) => {
             const citySales = filteredSales.filter((s) => s.city === city);
@@ -351,15 +338,11 @@ export default function AdminPage() {
         const proposedStart = `${screeningDate}T${screeningStartTime}`;
 
         return !scheduledScreenings.some((screening) => {
-            if (
-                screening.movieId !== movieId ||
-                screening.id === editingScreeningId
-            ) {
+            if (screening.movieId !== movieId || screening.id === editingScreeningId) {
                 return false;
             }
 
-            const existingStart =
-                `${screening.date}T${screening.startTime}`;
+            const existingStart = `${screening.date}T${screening.startTime}`;
 
             if (existingStart < proposedStart) {
                 return true;
@@ -368,10 +351,7 @@ export default function AdminPage() {
             // If both screenings start simultaneously,
             // the existing screening with the smaller ID wins.
             if (existingStart === proposedStart) {
-                return (
-                    editingScreeningId === null ||
-                    screening.id < editingScreeningId
-                );
+                return editingScreeningId === null || screening.id < editingScreeningId;
             }
 
             return false;
@@ -384,7 +364,10 @@ export default function AdminPage() {
         screeningStartTime,
     ]);
 
-    const refreshAdminData = async (preferredCity = selectedLocation, preferredRoomId = selectedRoomId) => {
+    const refreshAdminData = async (
+        preferredCity = selectedLocation,
+        preferredRoomId = selectedRoomId,
+    ) => {
         const data = await fetchAdminDashboardInitialData();
         setTheatres(data.theatres);
         setLibraryMovies(data.libraryMovies);
@@ -636,9 +619,7 @@ export default function AdminPage() {
         !isSubmittingScreening &&
         libraryMovies.length > 0 &&
         Boolean(selectedLocation) &&
-        availableRoomsForSelectedLocation.some(
-            (room) => room.id === selectedRoomId,
-        );
+        availableRoomsForSelectedLocation.some((room) => room.id === selectedRoomId);
 
     return (
         <div className="admin-page">
@@ -827,7 +808,8 @@ export default function AdminPage() {
                                                     </td>
                                                     <td>{row.city}</td>
                                                     <td>
-                                                        {row.roomName} ({row.capacity} seats + {row.wheelchairCapacity} wheelchair spaces)
+                                                        {row.roomName} ({row.capacity} seats +{" "}
+                                                        {row.wheelchairCapacity} wheelchair spaces)
                                                     </td>
                                                     <td>{row.showtime}</td>
                                                     <td>
@@ -869,7 +851,8 @@ export default function AdminPage() {
                                             </span>
                                         </div>
                                         <p className="admin-mobile-card-sub">
-                                            {row.roomName} ({row.capacity} seats + {row.wheelchairCapacity} wheelchair spaces)
+                                            {row.roomName} ({row.capacity} seats +{" "}
+                                            {row.wheelchairCapacity} wheelchair spaces)
                                         </p>
                                         <hr className="admin-card-divider" />
                                         <div className="admin-mobile-card-metrics">
@@ -916,7 +899,8 @@ export default function AdminPage() {
                                     2. Movies &amp; Screenings
                                 </h2>
                                 <p className="admin-section-subtitle">
-                                    Manage theatres and rooms, import movies, and schedule showtimes.
+                                    Manage theatres and rooms, import movies, and schedule
+                                    showtimes.
                                 </p>
                             </div>
 
@@ -1098,7 +1082,8 @@ export default function AdminPage() {
                                                 <span className="admin-label">Screening Room</span>
                                                 {availableRoomsForSelectedLocation.length === 0 ? (
                                                     <p className="admin-panel-hint">
-                                                        No rooms yet. Add a room to this theatre below.
+                                                        No rooms yet. Add a room to this theatre
+                                                        below.
                                                     </p>
                                                 ) : (
                                                     <div
@@ -1106,23 +1091,31 @@ export default function AdminPage() {
                                                         role="group"
                                                         aria-label="Screening Room"
                                                     >
-                                                        {availableRoomsForSelectedLocation.map((room) => (
-                                                            <button
-                                                                key={room.id}
-                                                                type="button"
-                                                                className={`admin-choice-btn ${selectedRoomId === room.id ? "active" : ""
+                                                        {availableRoomsForSelectedLocation.map(
+                                                            (room) => (
+                                                                <button
+                                                                    key={room.id}
+                                                                    type="button"
+                                                                    className={`admin-choice-btn ${
+                                                                        selectedRoomId === room.id
+                                                                            ? "active"
+                                                                            : ""
                                                                     }`}
-                                                                onClick={() => setSelectedRoomId(room.id)}
-                                                            >
-                                                                <span className="choice-main">
-                                                                    {room.name}
-                                                                </span>
+                                                                    onClick={() =>
+                                                                        setSelectedRoomId(room.id)
+                                                                    }
+                                                                >
+                                                                    <span className="choice-main">
+                                                                        {room.name}
+                                                                    </span>
 
-                                                                <span className="choice-sub">
-                                                                    {room.theatreName} · {room.capacity} seats
-                                                                </span>
-                                                            </button>
-                                                        ))}
+                                                                    <span className="choice-sub">
+                                                                        {room.theatreName} ·{" "}
+                                                                        {room.capacity} seats
+                                                                    </span>
+                                                                </button>
+                                                            ),
+                                                        )}
                                                     </div>
                                                 )}
                                             </div>
@@ -1183,14 +1176,14 @@ export default function AdminPage() {
                                         <div className="admin-premiere-box">
                                             <div>
                                                 <p className="admin-premiere-title">
-                                                        {isAutoPremiere
-                                                            ? "Premiere Screening (Automatic)"
-                                                            : "Standard Screening Pricing"}
+                                                    {isAutoPremiere
+                                                        ? "Premiere Screening (Automatic)"
+                                                        : "Standard Screening Pricing"}
                                                 </p>
                                                 <p className="admin-premiere-sub">
-                                                        {isAutoPremiere
-                                                            ? "+15% premiere surcharge (€14.95) · Earliest scheduled screening"
-                                                            : "Standard ticket price (€13.00) · An earlier screening is scheduled"}
+                                                    {isAutoPremiere
+                                                        ? "+15% premiere surcharge (€14.95) · Earliest scheduled screening"
+                                                        : "Standard ticket price (€13.00) · An earlier screening is scheduled"}
                                                 </p>
                                             </div>
 
@@ -1531,14 +1524,16 @@ export default function AdminPage() {
                                                 <td>
                                                     {item.city}
                                                     <span className="admin-muted-text">
-                                                        {" · "}{item.theatreName}
+                                                        {" · "}
+                                                        {item.theatreName}
                                                     </span>
                                                 </td>
                                                 <td>
                                                     {item.roomName} ({item.capacity} seats)
                                                 </td>
-                                                <td>
-                                                    {formatDateLabel(item.date)} · {item.startTime}
+                                                <td className="admin-datetime-cell">
+                                                    <span>{formatDateLabel(item.date)} · </span>
+                                                    <span>{item.startTime}</span>
                                                 </td>
                                                 <td>
                                                     {item.isFirstScreening ? (

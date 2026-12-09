@@ -825,6 +825,11 @@
         color: var(--text-main);
     }
 
+    .admin-datetime-cell span {
+        display: block;
+        white-space: nowrap;
+    }
+
     .admin-table tbody tr:last-child td {
         border-bottom: none;
     }
