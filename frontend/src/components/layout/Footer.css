@@ -11,6 +11,22 @@
     color: var(--text-muted-dark);
 }
 
+.app-footer-link {
+    color: var(--text-muted);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    transition: color 0.2s ease;
+}
+
+    .app-footer-link:hover {
+        color: var(--gold-warm);
+    }
+
+    .app-footer-link:focus-visible {
+        outline: 2px solid var(--gold-warm);
+        outline-offset: 3px;
+    }
+
 @media (min-width: 768px) {
     .app-footer {
         flex-direction: row;
