@@ -313,11 +313,11 @@
 }
 
 /* CTA Buttons */
-.details-mobile-cta {
+.details-mobile-cta.mobile-only {
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    margin-top: 12px;
+    gap: 14px;
+    margin-top: 14px;
 }
 
 .details-cta-btn {
@@ -384,7 +384,8 @@
         gap: 28px;
     }
 
-    .mobile-only {
+    .mobile-only,
+    .details-mobile-cta.mobile-only {
         display: none;
     }
 
@@ -595,18 +596,6 @@
     .booking-card-caption {
         font-size: 12px;
         text-align: center;
-        color: var(--text-muted-dark);
-    }
-
-    /* Bottom Footer */
-    .details-footer {
-        margin-top: 24px;
-        padding-top: 20px;
-        border-top: 1px solid var(--bg-card-border);
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        font-size: 12px;
         color: var(--text-muted-dark);
     }
 }

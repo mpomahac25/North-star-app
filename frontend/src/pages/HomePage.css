@@ -1,7 +1,7 @@
 .home-container {
     width: 100%;
     max-width: 100%;
-    padding: 24px 20px 90px 20px;
+    padding: 24px 20px;
     display: flex;
     flex-direction: column;
     gap: 24px;
@@ -93,6 +93,10 @@
 }
 
 .see-details {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    font: inherit;
     font-size: 13px;
     color: var(--gold-warm);
     cursor: pointer;

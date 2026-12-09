@@ -15,55 +15,47 @@ export default function HomePage({ isLoggedIn, nickname }) {
     const [theatresError, setTheatresError] = useState("");
     const navigate = useNavigate();
 
-  useEffect(() => {
-    const controller = new AbortController();
+    useEffect(() => {
+        const controller = new AbortController();
 
-    async function loadFeaturedMovies() {
-      try {
-        const response = await fetch("/api/movies?page=1&limit=8", {
-          signal: controller.signal,
-        });
-        const data = await response.json();
+        async function loadFeaturedMovies() {
+            try {
+                const data = await apiRequest("/api/movies?page=1&limit=8", {
+                    signal: controller.signal,
+                });
 
-        if (!response.ok) {
-          throw new Error(
-            data.error?.message ||
-              "Could not load movies. Please try again later.",
-          );
+                if (!Array.isArray(data.items)) {
+                    throw new Error("Could not load movies. Please try again later.");
+                }
+
+                const hasInvalidMovie = data.items.some(
+                    (m) =>
+                        !m ||
+                        typeof m !== "object" ||
+                        !m.title ||
+                        !Number.isSafeInteger(m.id) ||
+                        m.id <= 0,
+                );
+
+                if (hasInvalidMovie) {
+                    throw new Error("Could not load movies. Please try again later.");
+                }
+
+                setFeaturedMovies(data.items.slice(0, 8));
+            } catch (error) {
+                if (error.name !== "AbortError") {
+                    setMoviesError("Could not load movies. Please try again later.");
+                }
+            } finally {
+                if (!controller.signal.aborted) {
+                    setIsLoadingMovies(false);
+                }
+            }
         }
 
-        if (!Array.isArray(data.items)) {
-          throw new Error("Could not load movies. Please try again later.");
-        }
-
-        const hasInvalidMovie = data.items.some(
-          (m) =>
-            !m ||
-            typeof m !== "object" ||
-            !m.title ||
-            !Number.isSafeInteger(m.id) ||
-            m.id <= 0,
-        );
-
-        if (hasInvalidMovie) {
-          throw new Error("Could not load movies. Please try again later.");
-        }
-
-        setFeaturedMovies(data.items.slice(0, 8));
-      } catch (error) {
-        if (error.name !== "AbortError") {
-          setMoviesError("Could not load movies. Please try again later.");
-        }
-      } finally {
-        if (!controller.signal.aborted) {
-          setIsLoadingMovies(false);
-        }
-      }
-    }
-
-    loadFeaturedMovies();
-    return () => controller.abort();
-  }, []);
+        loadFeaturedMovies();
+        return () => controller.abort();
+    }, []);
 
     useEffect(() => {
         const controller = new AbortController();
@@ -113,62 +105,59 @@ export default function HomePage({ isLoggedIn, nickname }) {
         if (e.key === "Enter" || e.type === "click") {
             const cleanedSearch = searchTerm.trim().toLowerCase();
 
-      if (cleanedSearch) {
-        // Safely encode special characters like &, #, and +
-        navigate(`/explore?search=${encodeURIComponent(cleanedSearch)}`);
-      }
-    }
-  };
+            if (cleanedSearch) {
+                // Safely encode special characters like &, #, and +
+                navigate(`/explore?search=${encodeURIComponent(cleanedSearch)}`);
+            }
+        }
+    };
 
-  return (
-    <div className="home-container">
-      {/* Mobile Header */}
-      {isLoggedIn && (
-        <header className="home-header mobile-only">
-          <div className="header-text">
-            <span className="greeting">Welcome Back,</span>
-            <h1 className="username">{nickname}</h1>
-          </div>
-        </header>
-      )}
+    return (
+        <div className="home-container">
+            {/* Mobile Header */}
+            {isLoggedIn && (
+                <header className="home-header mobile-only">
+                    <div className="header-text">
+                        <span className="greeting">Welcome Back,</span>
+                        <h1 className="username">{nickname}</h1>
+                    </div>
+                </header>
+            )}
 
-      {/* Mobile Search Bar */}
-      <div className="search-bar mobile-only">
-        <Search
-          size={18}
-          className="search-icon"
-          onClick={handleSearch}
-          style={{ cursor: "pointer" }}
-        />
-        <input
-          type="text"
-          placeholder="Search your favourite movie"
-          value={searchTerm}
-          onChange={(e) => setSearchTerm(e.target.value)}
-          onKeyDown={handleSearch}
-        />
-      </div>
+            {/* Mobile Search Bar */}
+            <div className="search-bar mobile-only">
+                <Search
+                    size={18}
+                    className="search-icon"
+                    onClick={handleSearch}
+                    style={{ cursor: "pointer" }}
+                />
+                <input
+                    type="text"
+                    placeholder="Search your favourite movie"
+                    value={searchTerm}
+                    onChange={(e) => setSearchTerm(e.target.value)}
+                    onKeyDown={handleSearch}
+                />
+            </div>
 
-      {/* Desktop Greeting */}
-      {isLoggedIn && (
-        <div className="desktop-greeting desktop-only">
-          <span className="greeting">Welcome Back,</span>
-          <h1 className="username">{nickname}</h1>
-        </div>
-      )}
+            {/* Desktop Greeting */}
+            {isLoggedIn && (
+                <div className="desktop-greeting desktop-only">
+                    <span className="greeting">Welcome Back,</span>
+                    <h1 className="username">{nickname}</h1>
+                </div>
+            )}
 
-      {/* Featured Movies Section */}
-      <section className="section-coming-soon">
-        <div className="section-header">
-          <h2 className="section-title">Featured Movies</h2>
-          {/* Explore button for desktop */}
-          <button
-            className="btn-explore-top"
-            onClick={() => navigate("/explore")}
-          >
-            Explore movies <ArrowUpRight size={16} />
-          </button>
-        </div>
+            {/* Featured Movies Section */}
+            <section className="section-coming-soon">
+                <div className="section-header">
+                    <h2 className="section-title">Featured Movies</h2>
+                    {/* Explore button for desktop */}
+                    <button className="btn-explore-top" onClick={() => navigate("/explore")}>
+                        Explore movies <ArrowUpRight size={16} />
+                    </button>
+                </div>
 
                 <div className="coming-soon-carousel">
                     {isLoadingMovies && <p role="status">Loading movies…</p>}
@@ -206,14 +195,18 @@ export default function HomePage({ isLoggedIn, nickname }) {
                 </div>
             </section>
 
-      {/* Rio Movie Theaters Section */}
-      <section className="section-cinemas">
-        <div className="section-header">
-          <h2 className="section-title">Rio Movie Theaters</h2>
-          <span className="see-details">
-            See details <ArrowUpRight size={14} />
-          </span>
-        </div>
+            {/* Rio Movie Theaters Section */}
+            <section className="section-cinemas">
+                <div className="section-header">
+                    <h2 className="section-title">Rio Movie Theaters</h2>
+                    <button
+                        type="button"
+                        className="see-details"
+                        onClick={() => navigate("/explore")}
+                    >
+                        See details <ArrowUpRight size={14} />
+                    </button>
+                </div>
 
                 <div className="cinema-list">
                     {isLoadingTheatres && <p role="status">Loading theatres…</p>}

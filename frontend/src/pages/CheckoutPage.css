@@ -526,18 +526,6 @@
     justify-content: center;
 }
 
-.payment-footer {
-    margin-top: 16px;
-    padding-top: 16px;
-    border-top: 1px solid var(--bg-card-border);
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    font-size: 12px;
-    color: var(--text-muted-dark);
-}
-
 .payment-readonly-value {
     width: 100%;
     padding: 11px 14px;

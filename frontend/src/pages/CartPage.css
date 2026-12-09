@@ -333,17 +333,6 @@
   outline-offset: 3px;
 }
 
-.cart-footer {
-  display: flex;
-  justify-content: space-between;
-  gap: 16px;
-  margin-top: 28px;
-  padding-top: 14px;
-  border-top: 1px solid var(--bg-card-border);
-  color: var(--text-muted-dark);
-  font-size: 10px;
-}
-
 @media (max-width: 760px) {
   .cart-page {
     padding: 24px 18px 96px;
