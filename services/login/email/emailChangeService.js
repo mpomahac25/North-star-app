@@ -22,10 +22,11 @@ function buildEmailChangeUrl(token) {
 export function createEmailChangeService(
   persistence = createAuthPersistenceClient(),
   sendEmail = sendEmailChangeConfirmation,
+  assertConfigured = assertEmailConfigured,
 ) {
   return {
     async requestEmailChange({ sessionToken, newEmail }) {
-      assertEmailConfigured();
+      await assertConfigured();
       const token = randomBytes(EMAIL_CHANGE_TOKEN_BYTES).toString("hex");
       const tokenHash = hashEmailChangeToken(token);
       const expiresAt = new Date(
@@ -35,7 +36,7 @@ export function createEmailChangeService(
         sessionToken,
         newEmail,
         tokenHash,
-        expiresAt: expiresAt.toISOString(),
+        expiresAt,
       });
 
       try {

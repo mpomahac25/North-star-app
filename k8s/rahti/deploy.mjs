@@ -119,6 +119,9 @@ function createDeployment(component) {
         environment.LOGIN_SERVICE_URL = `http://login:${getPort(login)}`;
         environment.BOOKING_URL = `http://booking:${getPort(booking)}`;
         environment.PAYMENT_URL = `http://payment:${getPort(payment)}`;
+        environment.FRONTEND_URL = "https://rio-theaters.2.rahtiapp.fi";
+        environment.GMAIL_SENDER_EMAIL = "riotheaters@gmail.com";
+        environment.GMAIL_SENDER_NAME = "Rio Theaters";
     }
 
     if (component.name === "booking" || component.name === "payment") {
@@ -137,9 +140,6 @@ function createDeployment(component) {
             `${publicBaseUrl}/api/auth/google/callback`;
 
         environment.FRONTEND_URL = publicBaseUrl;
-
-        environment.GMAIL_SENDER_EMAIL = "riotheaters@gmail.com";
-        environment.GMAIL_SENDER_NAME = "Rio Theaters";
 
         environment.SESSION_COOKIE_SECURE = "true";
     }
@@ -280,7 +280,7 @@ function createDeployment(component) {
                                         },
                                     ]
                                     : []),
-                                ...(component.name === "login"
+                                ...(component.name === "login" || component.name === "backend"
                                     ? [
                                         {
                                             name: "GOOGLE_CLIENT_ID",
@@ -300,6 +300,10 @@ function createDeployment(component) {
                                                 },
                                             },
                                         },
+                                    ]
+                                    : []),
+                                ...(component.name === "backend"
+                                    ? [
                                         {
                                             name: "GMAIL_REFRESH_TOKEN",
                                             valueFrom: {

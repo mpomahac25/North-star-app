@@ -2,35 +2,16 @@ import { createHash } from "node:crypto";
 import { afterEach, describe, expect, jest, test } from "@jest/globals";
 import { createEmailVerificationService } from "../../email/emailVerificationService.js";
 
-const emailEnvironment = [
-  "GOOGLE_CLIENT_ID",
-  "GOOGLE_CLIENT_SECRET",
-  "GMAIL_REFRESH_TOKEN",
-  "GMAIL_SENDER_EMAIL",
-  "FRONTEND_URL",
-];
-const previousEnvironment = new Map(
-  emailEnvironment.map((key) => [key, process.env[key]]),
-);
-
-function configureEmail() {
-  process.env.GOOGLE_CLIENT_ID = "test-client-id";
-  process.env.GOOGLE_CLIENT_SECRET = "test-client-secret";
-  process.env.GMAIL_REFRESH_TOKEN = "test-refresh-token";
-  process.env.GMAIL_SENDER_EMAIL = "rio@example.test";
-  process.env.FRONTEND_URL = "http://localhost:3000/";
-}
+const previousFrontendUrl = process.env.FRONTEND_URL;
 
 afterEach(() => {
-  for (const [key, value] of previousEnvironment) {
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
-  }
+  if (previousFrontendUrl === undefined) delete process.env.FRONTEND_URL;
+  else process.env.FRONTEND_URL = previousFrontendUrl;
 });
 
 describe("email verification service", () => {
   test("stores only a token hash and sends a 24-hour verification link", async () => {
-    configureEmail();
+    process.env.FRONTEND_URL = "http://localhost:3000/";
     const user = {
       id: 17,
       username: "viewer",
@@ -40,7 +21,8 @@ describe("email verification service", () => {
       saveEmailVerificationToken: jest.fn().mockResolvedValue(user),
     };
     const sendEmail = jest.fn().mockResolvedValue(undefined);
-    const service = createEmailVerificationService(persistence, sendEmail);
+    const assertConfigured = jest.fn().mockResolvedValue(undefined);
+    const service = createEmailVerificationService(persistence, sendEmail, assertConfigured);
     const startedAt = Date.now();
 
     await service.sendAccountVerificationEmail(user);
@@ -65,6 +47,15 @@ describe("email verification service", () => {
         username: user.username,
       }),
     );
+    expect(assertConfigured).toHaveBeenCalledTimes(1);
+  });
+
+  test("does not persist a verification token when backend email is unconfigured", async () => {
+    const persistence = { saveEmailVerificationToken: jest.fn() };
+    const service = createEmailVerificationService(persistence, jest.fn(),
+      jest.fn().mockRejectedValue(new Error("Email unavailable")));
+    await expect(service.sendAccountVerificationEmail({ id: 17 })).rejects.toThrow("Email unavailable");
+    expect(persistence.saveEmailVerificationToken).not.toHaveBeenCalled();
   });
 
   test("hashes the supplied token before consuming it", async () => {

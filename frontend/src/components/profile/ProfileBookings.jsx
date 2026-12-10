@@ -5,6 +5,7 @@ import { cancelBooking, changeBookingSeats, fetchCustomerBookings, fetchScreenin
 import { loadPreparedCart } from "../../utils/cartBookingStorage";
 import { buildSeatChange, getBookingActions, getBookingDeadline, getSeatOptions } from "../../utils/profileBookings";
 import { formatSeatLabel, formatSeatSummary, getSeatKey, validateSeatAvailability } from "../../utils/seatMapLayout";
+import TicketActions from "../TicketActions";
 import "./ProfileBookings.css";
 
 const STATUS_LABELS = {
@@ -133,6 +134,7 @@ function SeatEditor({ booking, busy, onSave, onClose }) {
 function BookingCard({ booking, actions, busy, onCancel, onChangeSeats }) {
     const [editing, setEditing] = useState(false);
     const [confirmCancellation, setConfirmCancellation] = useState(false);
+    const [showTickets, setShowTickets] = useState(false);
     const deadline = getBookingDeadline(booking);
 
     return (
@@ -175,6 +177,12 @@ function BookingCard({ booking, actions, busy, onCancel, onChangeSeats }) {
                 {actions.paymentUrl && !busy && (
                     <Link to={actions.paymentUrl}>{actions.paymentLabel}</Link>
                 )}
+                {booking.status === "paid" && (
+                    <button type="button" disabled={busy} aria-expanded={showTickets}
+                        onClick={() => setShowTickets((value) => !value)}>
+                        {showTickets ? "Hide ticket options" : "Download or resend tickets"}
+                    </button>
+                )}
                 {actions.canChangeSeats && (
                     <button type="button" disabled={busy} onClick={() => {
                         setEditing((value) => !value);
@@ -188,6 +196,10 @@ function BookingCard({ booking, actions, busy, onCancel, onChangeSeats }) {
                     }}>Cancel reservation</button>
                 )}
             </div>
+            {booking.status === "paid" && showTickets && (
+                <TicketActions bookingId={booking.bookingId}
+                    revisionKey={booking.tickets.map(ticket => ticket.reservationId).join(",")} />
+            )}
             {confirmCancellation && actions.canCancel && (
                 <div className="profile-seat-editor">
                     <div>Cancel this unpaid reservation and release its seats?</div>

@@ -1,41 +1,7 @@
-function requiredEnvironment(name) {
-  const value = process.env[name]?.trim();
-  if (!value)
-    throw new Error(`${name} is required to reach the auth persistence API.`);
-  return value;
-}
+import { requestBackend } from "./backendClient.js";
 
-async function request(path, { method = "GET", body, sessionToken } = {}) {
-  const backendUrl = requiredEnvironment("BACKEND_URL");
-  const headers = {
-    accept: "application/json",
-  };
-  if (body !== undefined) headers["content-type"] = "application/json";
-  if (sessionToken) headers["x-session-token"] = sessionToken;
-
-  const response = await fetch(
-    new URL(`/api/internal/auth${path}`, backendUrl),
-    {
-      method,
-      headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(5000),
-    },
-  );
-  if (response.status === 204) return null;
-
-  const data = await response.json().catch(() => null);
-  if (!response.ok) {
-    const message =
-      typeof data?.error === "string"
-        ? data.error
-        : data?.error?.message || "Auth persistence backend request failed.";
-    const error = new Error(message);
-    error.status = response.status;
-    error.publicCode = data?.code || data?.error?.code;
-    throw error;
-  }
-  return data;
+function request(path, options) {
+  return requestBackend(`/api/internal/auth${path}`, options);
 }
 
 export function createAuthPersistenceClient() {
