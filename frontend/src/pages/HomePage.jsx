@@ -199,13 +199,6 @@ export default function HomePage({ isLoggedIn, nickname }) {
             <section className="section-cinemas">
                 <div className="section-header">
                     <h2 className="section-title">Rio Movie Theaters</h2>
-                    <button
-                        type="button"
-                        className="see-details"
-                        onClick={() => navigate("/explore")}
-                    >
-                        See details <ArrowUpRight size={14} />
-                    </button>
                 </div>
 
                 <div className="cinema-list">
@@ -240,7 +233,6 @@ export default function HomePage({ isLoggedIn, nickname }) {
                                             {theatre.rooms.length === 1 ? "room" : "rooms"}
                                         </span>
                                     )}
-                                    <ArrowUpRight size={16} className="card-arrow desktop-only" />
                                 </div>
                             </div>
                         ))}

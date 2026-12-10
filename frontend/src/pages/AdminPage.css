@@ -104,6 +104,12 @@
 }
 
 .admin-notice-banner {
+    position: fixed;
+    top: 84px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: min(680px, calc(100% - 32px));
+    z-index: 900;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -112,6 +118,7 @@
     border-radius: 10px;
     font-size: 13px;
     border: 1px solid var(--bg-card-border);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
 }
 
 .admin-notice-banner.info {
@@ -813,6 +820,11 @@
         color: var(--text-main);
     }
 
+    .admin-datetime-cell span {
+        display: block;
+        white-space: nowrap;
+    }
+
     .admin-table tbody tr:last-child td {
         border-bottom: none;
     }
@@ -827,33 +839,6 @@
         text-align: center;
         color: var(--text-muted);
         padding: 28px 20px;
-    }
-
-    .admin-row-actions {
-        display: inline-flex;
-        align-items: center;
-        gap: 14px;
-    }
-
-    .admin-action-link {
-        background: none;
-        border: none;
-        font-size: 13px;
-        font-weight: 600;
-        cursor: pointer;
-        padding: 0;
-    }
-
-    .admin-action-link.edit {
-        color: var(--gold-warm);
-    }
-
-    .admin-action-link.delete {
-        color: #f87171;
-    }
-
-    .admin-action-link:hover {
-        text-decoration: underline;
     }
 
     .admin-workspace-grid {
@@ -880,6 +865,33 @@
     justify-content: space-between;
     gap: 12px;
     flex-wrap: wrap;
+}
+
+.admin-row-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 14px;
+}
+
+.admin-action-link {
+    background: none;
+    border: none;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    padding: 0;
+}
+
+.admin-action-link.edit {
+    color: var(--gold-warm);
+}
+
+.admin-action-link.delete {
+    color: #f87171;
+}
+
+.admin-action-link:hover {
+    text-decoration: underline;
 }
 
 .admin-room-list {

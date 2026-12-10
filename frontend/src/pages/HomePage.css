@@ -49,18 +49,21 @@
 }
 
 /* Search Bar */
-.search-bar {
+/* Search Bar */
+.search-bar,
+.search-bar.mobile-only {
     background-color: var(--search-bg);
     border-radius: 12px;
     display: flex;
     align-items: center;
     padding: 14px 18px;
-    gap: 12px;
+    gap: 16px;
     border: 1px solid var(--bg-card-border);
 }
 
 .search-icon {
     color: var(--text-muted-dark);
+    flex-shrink: 0;
 }
 
 .search-bar input {
@@ -69,9 +72,9 @@
     outline: none;
     color: var(--text-main);
     font-size: 14px;
-    width: 100%;
+    flex: 1;
+    min-width: 0;
 }
-
 .search-bar input::placeholder {
     color: var(--text-muted-dark);
     font-weight: 400;
@@ -89,21 +92,8 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: 12px;
     margin-bottom: 16px;
-}
-
-.see-details {
-    padding: 0;
-    border: 0;
-    background: transparent;
-    font: inherit;
-    font-size: 13px;
-    color: var(--gold-warm);
-    cursor: pointer;
-    font-weight: 500;
-    display: flex;
-    align-items: center;
-    gap: 4px;
 }
 
 .btn-explore-top {
@@ -111,7 +101,7 @@
     color: var(--text-main);
     border: none;
     border-radius: 8px;
-    padding: 10px 18px;
+    padding: 8px 12px;
     font-weight: 600;
     font-size: 13px;
     cursor: pointer;
@@ -274,10 +264,6 @@
     color: var(--text-main);
 }
 
-.card-arrow {
-    color: var(--text-muted-dark);
-}
-
 /* Desktop Styles (Screen widths >= 768px) */
 @media (min-width: 768px) {
     .mobile-only {
@@ -294,6 +280,10 @@
         width: 100%;
         max-width: 1400px;
         margin: 0 auto;
+    }
+
+    .btn-explore-top {
+        padding: 10px 18px;
     }
 
     .desktop-greeting {

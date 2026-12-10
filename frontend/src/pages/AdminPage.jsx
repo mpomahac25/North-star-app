@@ -1531,8 +1531,9 @@ export default function AdminPage() {
                                                 <td>
                                                     {item.roomName} ({item.capacity} seats)
                                                 </td>
-                                                <td>
-                                                    {formatDateLabel(item.date)} · {item.startTime}
+                                                <td className="admin-datetime-cell">
+                                                    <span>{formatDateLabel(item.date)} · </span>
+                                                    <span>{item.startTime}</span>
                                                 </td>
                                                 <td>
                                                     {item.isFirstScreening ? (
