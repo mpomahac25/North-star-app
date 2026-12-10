@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import { ArrowUpRight, ChevronLeft } from "lucide-react";
 import { formatDate } from "../utils/dateFormat";
+import { apiRequest } from "../api";
 import "./ExplorePage.css";
 
 function getVisiblePages(currentPage, totalPages) {
@@ -43,7 +44,7 @@ export default function ExplorePage() {
     const [searchParams] = useSearchParams();
     const navigate = useNavigate();
 
-    const query = searchParams.get("search") || "";
+    const query = searchParams.get("search") || searchParams.get("q") || "";
     const [activeTab, setActiveTab] = useState("all");
 
     const [movies, setMovies] = useState([]);
@@ -104,15 +105,10 @@ export default function ExplorePage() {
                     url = `/api/movies?${params.toString()}`;
                 }
 
-                const response = await fetch(url, { signal: controller.signal });
-                const data = await response.json();
+                const data = await apiRequest(url, { signal: controller.signal });
 
                 if (controller.signal.aborted || abortControllerRef.current !== controller) {
                     return;
-                }
-
-                if (!response.ok) {
-                    throw new Error(data.error?.message || data.error || "Could not load movies.");
                 }
 
                 if (!Array.isArray(data) && !Array.isArray(data?.items)) {
@@ -121,40 +117,41 @@ export default function ExplorePage() {
 
                 const rawList = Array.isArray(data) ? data : data.items;
 
-                const totalResults = Array.isArray(data)
-                    ? rawList.length
-                    : Number(data.total ?? 0);
+                const totalResults = Array.isArray(data) ? rawList.length : Number(data.total ?? 0);
 
-                const formattedList = rawList.map((movie) => ({
+                const visibleMovies =
+                    activeTab === "showing" && trimmedQuery
+                        ? rawList.filter(
+                              (movie) =>
+                                  typeof movie?.title === "string" &&
+                                  movie.title.toLowerCase().includes(trimmedQuery.toLowerCase()),
+                          )
+                        : rawList;
+
+                const formattedList = visibleMovies.map((movie) => ({
                     id: movie.id ?? movie.imdbId,
                     title: movie.title,
                     year: movie.releaseYear ?? movie.year ?? "",
                     poster: movie.posterUrl ?? movie.poster ?? null,
-                    screenings: (movie.screenings ?? [])
-                        .slice(0, 3)
-                        .map((screening) => {
-                            const date = new Date(screening.startTime);
-                            const formattedDate = formatDate(screening.startTime, {
-                                timeZone: "Europe/Helsinki",
-                            });
-                            const formattedTime = date.toLocaleTimeString("en-GB", {
-                                timeZone: "Europe/Helsinki",
-                                hour: "2-digit",
-                                minute: "2-digit",
-                                hour12: false,
-                            });
+                    screenings: (movie.screenings ?? []).slice(0, 3).map((screening) => {
+                        const date = new Date(screening.startTime);
+                        const formattedDate = formatDate(screening.startTime, {
+                            timeZone: "Europe/Helsinki",
+                        });
+                        const formattedTime = date.toLocaleTimeString("en-GB", {
+                            timeZone: "Europe/Helsinki",
+                            hour: "2-digit",
+                            minute: "2-digit",
+                            hour12: false,
+                        });
 
-                            return `${screening.city} ${formattedDate} ${formattedTime}`;
-                        }),
+                        return `${screening.city} ${formattedDate} ${formattedTime}`;
+                    }),
                 }));
 
                 setMovies(formattedList);
                 setPage(requestedPage);
-                setTotalPages(
-                    activeTab === "showing"
-                        ? 0
-                        : Math.ceil(totalResults / 10),
-                );
+                setTotalPages(activeTab === "showing" ? 0 : Math.ceil(totalResults / 10));
 
                 if (isPageTransition) {
                     window.scrollTo({ top: 0, behavior: "smooth" });

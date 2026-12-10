@@ -1,13 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import {
-    AlertCircle,
-    ArrowLeft,
-    Check,
-    Clock,
-    CreditCard,
-    RefreshCw,
-} from "lucide-react";
+import { AlertCircle, ArrowLeft, Check, Clock, CreditCard, RefreshCw } from "lucide-react";
 import { fetchPaymentSessionStatus } from "../api";
 import {
     finalizePreparedPayment,
@@ -40,7 +33,8 @@ function getResultState(payment, error, checking, cancelled) {
     if (isPaymentUnsuccessful(payment)) {
         return {
             title: "Payment not confirmed",
-            message: "This payment has ended without a successful purchase. Return to checkout to reserve available seats again.",
+            message:
+                "This payment has ended without a successful purchase. Return to checkout to reserve available seats again.",
             icon: AlertCircle,
             style: "warning",
             statusLabel: payment.status,
@@ -60,7 +54,8 @@ function getResultState(payment, error, checking, cancelled) {
     if (error) {
         return {
             title: "Payment status unavailable",
-            message: "We could not verify the payment. Check its status again before trying to pay.",
+            message:
+                "We could not verify the payment. Check its status again before trying to pay.",
             icon: AlertCircle,
             style: "warning",
             statusLabel: "Unverified",
@@ -70,7 +65,8 @@ function getResultState(payment, error, checking, cancelled) {
     if (cancelled && !checking) {
         return {
             title: "Payment was not completed",
-            message: "No successful payment has been confirmed yet. Returning from Stripe does not cancel the underlying payment or bookings.",
+            message:
+                "No successful payment has been confirmed yet. Returning from Stripe does not cancel the underlying payment or bookings.",
             icon: AlertCircle,
             style: "warning",
             statusLabel: "Awaiting payment",
@@ -79,7 +75,8 @@ function getResultState(payment, error, checking, cancelled) {
 
     return {
         title: checking ? "Verifying your payment..." : "Awaiting payment confirmation",
-        message: "We will confirm your booking once the payment service verifies the result. Do not pay again while confirmation is pending.",
+        message:
+            "We will confirm your booking once the payment service verifies the result. Do not pay again while confirmation is pending.",
         icon: Clock,
         style: "warning",
         statusLabel: "Pending confirmation",
@@ -103,13 +100,9 @@ function PaymentResultContent({ sessionId, cancelled, prepared }) {
             attempts += 1;
 
             try {
-                const response = await fetchPaymentSessionStatus(
-                    sessionId,
-                    controller.signal,
-                );
-                const matchingPreparation = prepared?.payment?.stripeSessionId === sessionId
-                    ? prepared
-                    : undefined;
+                const response = await fetchPaymentSessionStatus(sessionId, controller.signal);
+                const matchingPreparation =
+                    prepared?.payment?.stripeSessionId === sessionId ? prepared : undefined;
                 const data = validatePaymentResponse(response, {
                     sessionId,
                     prepared: matchingPreparation,
@@ -132,11 +125,7 @@ function PaymentResultContent({ sessionId, cancelled, prepared }) {
 
                 // A cancelled visit may still have an open, reusable session.
                 // A paid-but-unsynchronized purchase must be checked again.
-                const shouldPoll = (
-                    !cancelled ||
-                    data.status === "paid" ||
-                    deadlinePassed
-                );
+                const shouldPoll = !cancelled || data.status === "paid" || deadlinePassed;
 
                 if (shouldPoll && attempts < MAX_POLL_ATTEMPTS) {
                     timer = window.setTimeout(checkStatus, POLL_INTERVAL_MS);
@@ -170,20 +159,16 @@ function PaymentResultContent({ sessionId, cancelled, prepared }) {
     const ResultIcon = result.icon;
     const confirmed = isPaymentConfirmed(payment);
     const unsuccessful = isPaymentUnsuccessful(payment);
-    const canRetry = (
+    const canRetry =
         cancelled &&
         !isChecking &&
         !errorMessage &&
         retryAvailable &&
-        prepared?.payment?.stripeSessionId === sessionId
-    );
+        prepared?.payment?.stripeSessionId === sessionId;
     const backPath = prepared?.origin === "reservation" ? "/profile" : "/checkout";
 
     return (
-        <section
-            className="payment-card result-card"
-            aria-labelledby="payment-result-heading"
-        >
+        <section className="payment-card result-card" aria-labelledby="payment-result-heading">
             {confirmed ? (
                 <div className="figma-success-hero">
                     <div className="figma-success-badge">
@@ -220,8 +205,8 @@ function PaymentResultContent({ sessionId, cancelled, prepared }) {
             )}
             {storageWarning && (
                 <div className="payment-alert payment-alert-warning" role="alert">
-                    The payment outcome was verified, but your local checkout
-                    could not be updated. Refresh the status to retry the cleanup.
+                    The payment outcome was verified, but your local checkout could not be updated.
+                    Refresh the status to retry the cleanup.
                 </div>
             )}
 
@@ -249,7 +234,9 @@ function PaymentResultContent({ sessionId, cancelled, prepared }) {
                         <div className="result-detail-item">
                             <span className="result-detail-label">Payment date</span>
                             <span className="result-detail-value">
-                                {new Date(payment.paidAt).toLocaleDateString("fi-FI")}
+                                {new Date(payment.paidAt).toLocaleDateString("fi-FI", {
+                                    timeZone: "Europe/Helsinki",
+                                })}
                             </span>
                         </div>
                     )}
@@ -301,9 +288,8 @@ function PaymentResultContent({ sessionId, cancelled, prepared }) {
 export default function PaymentResultPage({ cancelled = false }) {
     const [searchParams] = useSearchParams();
     const [prepared] = useState(loadPreparedCart);
-    const sessionId = searchParams.get("session_id") || (
-        cancelled ? prepared?.payment?.stripeSessionId : null
-    );
+    const sessionId =
+        searchParams.get("session_id") || (cancelled ? prepared?.payment?.stripeSessionId : null);
     const validSession = isValidSessionId(sessionId);
 
     return (
@@ -319,12 +305,16 @@ export default function PaymentResultPage({ cancelled = false }) {
                             <span className="checkout-step-num">01</span>
                             <span>Cart</span>
                         </li>
-                        <li className="checkout-step-divider" aria-hidden="true">/</li>
+                        <li className="checkout-step-divider" aria-hidden="true">
+                            /
+                        </li>
                         <li className={`checkout-step ${cancelled ? "active" : "completed"}`}>
                             <span className="checkout-step-num">02</span>
                             <span>Payment</span>
                         </li>
-                        <li className="checkout-step-divider" aria-hidden="true">/</li>
+                        <li className="checkout-step-divider" aria-hidden="true">
+                            /
+                        </li>
                         <li className={`checkout-step ${cancelled ? "" : "active"}`}>
                             <span className="checkout-step-num">03</span>
                             <span>Confirmation</span>
@@ -347,7 +337,9 @@ export default function PaymentResultPage({ cancelled = false }) {
                             </div>
                             <div>
                                 <h1 className="payment-card-title">
-                                    {cancelled ? "Payment status unavailable" : "Missing payment session"}
+                                    {cancelled
+                                        ? "Payment status unavailable"
+                                        : "Missing payment session"}
                                 </h1>
                                 <p className="payment-card-caption">
                                     The payment result could not be verified.
@@ -369,10 +361,6 @@ export default function PaymentResultPage({ cancelled = false }) {
                         </div>
                     </section>
                 )}
-                <footer className="payment-footer">
-                    <span>Rio Cinema</span>
-                    <span>Made for the big screen.</span>
-                </footer>
             </div>
         </div>
     );

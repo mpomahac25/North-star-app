@@ -1,0 +1,38 @@
+.app-footer {
+    width: 100%;
+    margin-top: 24px;
+    padding: 16px 24px 81px;
+    border-top: 1px solid var(--bg-card-border);
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--text-muted-dark);
+}
+
+.app-footer-link {
+    color: var(--text-muted);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    transition: color 0.2s ease;
+}
+
+    .app-footer-link:hover {
+        color: var(--gold-warm);
+    }
+
+    .app-footer-link:focus-visible {
+        outline: 2px solid var(--gold-warm);
+        outline-offset: 3px;
+    }
+
+@media (min-width: 768px) {
+    .app-footer {
+        flex-direction: row;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding-bottom: 16px;
+    }
+}
