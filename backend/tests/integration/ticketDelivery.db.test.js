@@ -68,7 +68,7 @@ describe("Persistent ticket delivery and validation", () => {
             "V007__email_verification_and_user_profile.sql", "V009__payment_booking_sync.sql", "V010__booking_persistence.sql",
             "V011__wheelchair_spaces.sql", "V012__ticket_pricing.sql", "V013__unpaid_reservations.sql",
             "V014__guest_booking_access.sql", "V015__reservation_seat_changes.sql", "V017__payment_checkout_groups.sql",
-            "V019__ticket_delivery.sql", "V020__fix_ticket_seat_trigger.sql"]) {
+            "V019__ticket_delivery.sql"]) {
             await database.query(await readFile(new URL(`../../../db/migrations/${migration}`, import.meta.url), "utf8"));
         }
     }, 30000);
