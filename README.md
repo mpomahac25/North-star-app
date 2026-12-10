@@ -27,7 +27,7 @@ domain services:
 1. **Frontend** — React/Vite application, served by an Express server. The
    browser sends API requests to the frontend's same-origin `/api` routes;
    the frontend server proxies them to the backend.
-2. **Backend** — central API, request validation, domain orchestration, and
+2. **Backend** — Node.js, central API, request validation, domain orchestration, and
    PostgreSQL access. Database read and write operations are organized in
    backend DAOs.
 3. **Services** — separate services for login/authentication, movies,
