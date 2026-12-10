@@ -294,6 +294,11 @@
     min-width: 0;
 }
 
+    .details-fact-card > div {
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+
 .details-fact-card svg {
     margin-top: 2px;
     flex-shrink: 0;
@@ -311,7 +316,6 @@
     font-weight: 500;
     color: var(--text-main);
     line-height: 1.4;
-    overflow-wrap: break-word;
 }
 
 /* CTA Buttons */
