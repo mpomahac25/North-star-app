@@ -1,6 +1,6 @@
 # Rio Theaters
 
-Rio Theaters is an early-stage web application developed as part of the
+Rio Theaters is a web application developed as part of the
 Advanced Web Application Project course. It supports discovering films and
 screenings, booking seats, and managing cinema data.
 Prices and payments are handled in EUR.
@@ -15,9 +15,10 @@ Prices and payments are handled in EUR.
 - Create payments through Stripe when the required Stripe configuration is
   provided.
 
-The home page currently includes a **Coming Soon** section. External services
-such as OMDb, Google OAuth, email, and Stripe require their own configuration;
-the application does not include credentials for these providers.
+The home page displays **Featured Movies**.
+External services such as OMDb, Google OAuth, email, and Stripe require their
+own configuration; the application does not include credentials for these
+providers.
 
 ## Architecture
 
@@ -168,6 +169,8 @@ pnpm --dir frontend lint
 pnpm --dir frontend build
 
 pnpm --dir backend install --frozen-lockfile
+pnpm --dir services/booking install --frozen-lockfile
+pnpm --dir services/payment install --frozen-lockfile
 pnpm --dir backend test
 pnpm --dir backend test:db
 
@@ -179,9 +182,14 @@ pnpm --dir db test
 ```
 
 The other services have the same `install` and `test` pattern as
-`services/movies`. PostgreSQL integration and database tests require
-`DB_TEST_URL` to point to a disposable PostgreSQL test database; their setup
-may apply migrations or create test schemas.
+`services/movies`. Backend integration tests also require the booking and
+payment service dependencies to be installed, as shown above.
+
+PostgreSQL integration and database tests require `DB_TEST_URL` to point to a
+disposable PostgreSQL test database. Setting `DB_TEST_URL` alone is not enough
+for the migration suite: the CI database setup prepares the `ci_fresh` and
+`ci_upgrade` schemas, applies the migration chain, seeds upgrade data, and
+captures migration data before running `pnpm --dir db test`.
 Some full-stack email E2E scenarios also require a test mailbox and provider
 credentials; see [`frontend/README.md`](./frontend/README.md) for their
 specific setup. Playwright may need Chromium installed locally:
