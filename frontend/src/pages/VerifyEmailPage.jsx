@@ -1,9 +1,6 @@
 import { useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
-import {
-  confirmCurrentUserEmailChange,
-  fetchCurrentUser,
-} from "../api";
+import { confirmCurrentUserEmailChange, fetchCurrentUser } from "../api";
 
 export default function VerifyEmailPage({ onUserUpdated }) {
   const location = useLocation();
@@ -83,8 +80,11 @@ export default function VerifyEmailPage({ onUserUpdated }) {
   };
 
   return (
-    <div className="auth-page">
-      <section className="auth-card" aria-labelledby="verify-email-heading">
+    <div className="auth-page auth-page--verification">
+      <section
+        className="auth-card auth-card--verification"
+        aria-labelledby="verify-email-heading"
+      >
         <p className="auth-eyebrow">RIO THEATERS</p>
         <h1 id="verify-email-heading">
           {isEmailChange ? "Confirm email change" : "Verify your email"}
