@@ -118,6 +118,10 @@
   font-size: 11px;
 }
 
+.profile-mobile-logout-button {
+  display: none;
+}
+
 .profile-identity-details {
   display: grid;
   gap: 12px;
@@ -414,6 +418,30 @@
 
   .profile-sidebar {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .profile-identity-heading {
+    display: grid;
+    grid-template-columns: 52px minmax(0, 1fr) auto;
+  }
+
+  .profile-mobile-logout-button {
+    display: inline-flex;
+    min-height: 42px;
+    align-items: center;
+    justify-self: end;
+    gap: 7px;
+    padding: 0 4px;
+    border: 0;
+    background: transparent;
+    color: #f87171;
+    font: inherit;
+    font-size: 11px;
+    cursor: pointer;
+  }
+
+  .profile-sidebar > .profile-logout-button {
+    display: none;
   }
 
   .profile-section-nav {

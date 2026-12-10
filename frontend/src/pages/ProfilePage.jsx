@@ -134,6 +134,14 @@ export default function ProfilePage({ user, onUserUpdated, onLogout, logoutPendi
                                 <h2>{accountName}</h2>
                                 <p>Rio Theaters member</p>
                             </div>
+                            <button
+                                className="profile-mobile-logout-button"
+                                onClick={() => setLogoutDialogOpen(true)}
+                                type="button"
+                            >
+                                <LogOut aria-hidden="true" size={16} />
+                                Sign out
+                            </button>
                         </div>
                         <dl className="profile-identity-details">
                             <div>
