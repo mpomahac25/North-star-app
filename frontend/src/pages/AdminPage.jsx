@@ -329,6 +329,11 @@ export default function AdminPage() {
         [screeningStartTime],
     );
 
+    const upcomingScreenings = useMemo(
+        () => scheduledScreenings.filter((screening) => screening.isUpcoming),
+        [scheduledScreenings],
+    );
+
     const isAutoPremiere = useMemo(() => {
         if (!selectedMovieId || !screeningDate || !screeningStartTime) {
             return false;
@@ -1499,8 +1504,8 @@ export default function AdminPage() {
                             <div className="admin-subsection-header">
                                 <h3 className="admin-subsection-title">Scheduled Screenings</h3>
                                 <span className="admin-subsection-meta">
-                                    {scheduledScreenings.length} upcoming{" "}
-                                    {scheduledScreenings.length === 1 ? "screening" : "screenings"}
+                                    {upcomingScreenings.length} upcoming{" "}
+                                    {upcomingScreenings.length === 1 ? "screening" : "screenings"}
                                 </span>
                             </div>
 
@@ -1518,7 +1523,7 @@ export default function AdminPage() {
                                         </tr>
                                     </thead>
                                     <tbody>
-                                        {scheduledScreenings.map((item) => (
+                                        {upcomingScreenings.map((item) => (
                                             <tr key={item.id}>
                                                 <td className="font-semibold">{item.movieTitle}</td>
                                                 <td>
@@ -1579,7 +1584,7 @@ export default function AdminPage() {
 
                             {/* Mobile Cards */}
                             <div className="admin-mobile-cards mobile-only">
-                                {scheduledScreenings.map((item) => (
+                                {upcomingScreenings.map((item) => (
                                     <article key={item.id} className="admin-mobile-stat-card">
                                         <h4 className="admin-mobile-card-title">
                                             {item.movieTitle}

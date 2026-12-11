@@ -15,7 +15,8 @@ export const SCREENING_SELECT = `SELECT
     r.capacity,
     TO_CHAR(s.start_time AT TIME ZONE t.timezone, 'YYYY-MM-DD') AS date,
     TO_CHAR(s.start_time AT TIME ZONE t.timezone, 'HH24:MI') AS start_time,
-    s.ticket_price
+    s.ticket_price,
+    (s.start_time > CURRENT_TIMESTAMP) AS is_upcoming
  FROM screenings s
  JOIN movies m ON m.id = s.movie_id
  JOIN rooms r ON r.id = s.room_id
@@ -37,6 +38,7 @@ export function mapScreeningRow(row) {
         startTime: row.start_time,
         ticketPrice,
         isFirstScreening: ticketPrice > BASE_TICKET_PRICE,
+        isUpcoming: row.is_upcoming
     };
 }
 
