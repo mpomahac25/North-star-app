@@ -70,6 +70,17 @@ export default function AdminPage() {
     const [isLoading, setIsLoading] = useState(true);
     const [statusBanner, setStatusBanner] = useState("");
 
+    // Automatically dismiss info banner after 30 seconds
+    useEffect(() => {
+        if (!statusBanner) return;
+
+        const timeout = setTimeout(() => {
+            setStatusBanner("");
+        }, 30000);
+
+        return () => clearTimeout(timeout);
+    }, [statusBanner]);
+
     // Section 1 filters
     const [locationFilter, setLocationFilter] = useState("All Locations");
     const [dateFilter, setDateFilter] = useState("today");
