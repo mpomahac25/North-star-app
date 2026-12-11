@@ -10,6 +10,8 @@ import {
     loadPreparedCart,
     validatePaymentResponse,
 } from "../utils/cartBookingStorage";
+import { loadGuestTicketAccess, preserveGuestTicketAccess } from "../utils/ticketAccess";
+import TicketActions from "../components/TicketActions";
 import "./CheckoutPage.css";
 
 const MAX_POLL_ATTEMPTS = 10;
@@ -118,7 +120,8 @@ function PaymentResultContent({ sessionId, cancelled, prepared }) {
                 setRetryAvailable(data.status === "pending_payment" && !deadlinePassed);
 
                 if (isPaymentConfirmed(data) || isPaymentUnsuccessful(data)) {
-                    setStorageWarning(!finalizePreparedPayment(data));
+                    const accessSaved = !isPaymentConfirmed(data) || preserveGuestTicketAccess(data, matchingPreparation);
+                    setStorageWarning(!accessSaved || !finalizePreparedPayment(data));
                     setIsChecking(false);
                     return;
                 }
@@ -247,6 +250,11 @@ function PaymentResultContent({ sessionId, cancelled, prepared }) {
                         </span>
                     </div>
                 </div>
+            )}
+
+            {confirmed && (
+                <TicketActions paymentGroupId={payment.paymentGroupId}
+                    guestBookings={loadGuestTicketAccess(payment, prepared)} />
             )}
 
             <div className="result-actions">

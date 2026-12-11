@@ -100,6 +100,13 @@ services:
       MOVIES_API_URL: http://movies:${MOVIES_API_PORT:-3005}
       LOGIN_SERVICE_URL: http://login:${LOGIN_PORT:-3003}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GMAIL_REFRESH_TOKEN: ${GMAIL_REFRESH_TOKEN:-}
+      GMAIL_SENDER_EMAIL: ${GMAIL_SENDER_EMAIL:-}
+      GMAIL_SENDER_NAME: ${GMAIL_SENDER_NAME:-Rio Theaters}
+      GMAIL_REDIRECT_URI: ${GMAIL_REDIRECT_URI:-https://developers.google.com/oauthplayground}
 
     # Wait until migrations finish and the Movies service is healthy.
     depends_on:
@@ -144,9 +151,6 @@ services:
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
       GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-http://localhost:3000/api/auth/google/callback}
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
-      GMAIL_REFRESH_TOKEN: ${GMAIL_REFRESH_TOKEN:-}
-      GMAIL_SENDER_EMAIL: ${GMAIL_SENDER_EMAIL:-}
-      GMAIL_SENDER_NAME: ${GMAIL_SENDER_NAME:-Rio Theaters}
       SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
 
     # Wait until the backend persistence API is healthy before starting

@@ -291,7 +291,13 @@
     border: 1px solid var(--bg-card-border);
     border-radius: 12px;
     padding: 12px 14px;
+    min-width: 0;
 }
+
+    .details-fact-card > div {
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
 
 .details-fact-card svg {
     margin-top: 2px;
@@ -371,7 +377,7 @@
     background-color: var(--bg-card);
 }
 
-/* Desktop Layout */
+/* Tablet & Desktop Layout */
 @media (min-width: 768px) {
     .details-backdrop {
         height: 440px;
@@ -380,8 +386,8 @@
     .details-shell {
         max-width: 1400px;
         margin: 0 auto;
-        padding: 32px 48px 56px 48px;
-        gap: 28px;
+        padding: 24px 28px 56px 28px;
+        gap: 24px;
     }
 
     .mobile-only,
@@ -417,9 +423,14 @@
 
     .details-content {
         display: grid;
-        grid-template-columns: 340px 1fr 340px;
-        gap: 44px;
+        grid-template-columns: 240px minmax(0, 1fr);
+        gap: 28px;
         align-items: start;
+    }
+
+    .details-poster-column {
+        grid-column: 1;
+        grid-row: 1;
     }
 
     .details-poster-wrapper {
@@ -427,6 +438,9 @@
     }
 
     .details-info-column {
+        grid-column: 2;
+        grid-row: 1 / span 3;
+        min-width: 0;
         gap: 18px;
     }
 
@@ -455,7 +469,7 @@
     }
 
     .details-title {
-        font-size: 38px;
+        font-size: 32px;
     }
 
     .details-desktop-meta {
@@ -522,21 +536,22 @@
     }
 
     .details-facts-grid {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
         gap: 12px;
     }
 
-    /* Desktop Booking Card */
+    /* Booking Card */
     .details-booking-card {
-        position: sticky;
-        top: 96px;
+        grid-column: 1;
+        grid-row: 2;
+        position: static;
         background-color: var(--bg-card);
         border: 1px solid var(--bg-card-border);
         border-radius: 16px;
-        padding: 28px;
+        padding: 20px;
         display: flex;
         flex-direction: column;
-        gap: 16px;
+        gap: 14px;
         box-shadow: 0 18px 40px rgba(0, 0, 0, 0.4);
     }
 
@@ -550,14 +565,14 @@
     }
 
     .booking-card-title {
-        font-size: 24px;
+        font-size: 20px;
         font-weight: 700;
         line-height: 1.25;
         color: var(--text-main);
     }
 
     .booking-card-copy {
-        font-size: 14px;
+        font-size: 13px;
         line-height: 1.55;
         color: var(--text-muted);
     }
@@ -597,5 +612,55 @@
         font-size: 12px;
         text-align: center;
         color: var(--text-muted-dark);
+    }
+}
+
+@media (min-width: 1100px) {
+    .details-shell {
+        padding: 32px 48px 56px 48px;
+        gap: 28px;
+    }
+
+    .details-content {
+        grid-template-columns: 290px minmax(0, 1fr) 310px;
+        gap: 36px;
+    }
+
+    .details-poster-column {
+        grid-column: 1;
+        grid-row: 1;
+    }
+
+    .details-info-column {
+        grid-column: 2;
+        grid-row: 1;
+    }
+
+    .details-title {
+        font-size: 38px;
+    }
+
+    .details-booking-card {
+        grid-column: 3;
+        grid-row: 1;
+        position: sticky;
+        top: 96px;
+        padding: 28px;
+        gap: 16px;
+    }
+
+    .booking-card-title {
+        font-size: 24px;
+    }
+
+    .booking-card-copy {
+        font-size: 14px;
+    }
+}
+
+@media (min-width: 1280px) {
+    .details-content {
+        grid-template-columns: 340px minmax(0, 1fr) 340px;
+        gap: 44px;
     }
 }

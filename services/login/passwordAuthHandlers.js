@@ -22,12 +22,10 @@ const WEAK_PASSWORDS = new Set([
   "admin123",
   "admin123456",
   "iloveyou123",
-  "iloveyou1234",
   "monkey123456",
   "dragon123456",
   "sunshine1234",
   "football1234",
-  "baseball1234",
   "changeme12345",
   "abc123abc123",
 ]);
@@ -102,7 +100,7 @@ export function createPasswordAuthHandlers(
       }
 
       try {
-        emailVerification.assertConfigured();
+        await emailVerification.assertConfigured();
         const user = await persistence.createPasswordUser({
           username: username.trim(),
           email: email.trim(),
@@ -126,7 +124,7 @@ export function createPasswordAuthHandlers(
       const { identifier, password } = req.body ?? {};
       if (!validCredentials(identifier, password)) {
         return res.status(400).json({
-          error: "A username or email and password are required.",
+          error: "Invalid username/email or password.",
         });
       }
 

@@ -24,8 +24,7 @@ function createVerificationToken() {
 }
 
 function buildVerificationUrl(token) {
-  assertEmailConfigured();
-    const url = new URL("/verify-email", process.env.FRONTEND_URL);
+  const url = new URL("/verify-email", process.env.FRONTEND_URL);
   url.searchParams.set("token", token);
   return url.href;
 }
@@ -33,6 +32,7 @@ function buildVerificationUrl(token) {
 export function createEmailVerificationService(
   persistence = createAuthPersistenceClient(),
   sendEmail = sendVerificationEmail,
+  assertConfigured = assertEmailConfigured,
 ) {
   async function sendToUser(user, verification) {
     await sendEmail({
@@ -43,12 +43,12 @@ export function createEmailVerificationService(
   }
 
   return {
-    assertConfigured() {
-      assertEmailConfigured();
+    async assertConfigured() {
+      await assertConfigured();
     },
 
     async sendAccountVerificationEmail(user) {
-      assertEmailConfigured();
+      await assertConfigured();
       const verification = createVerificationToken();
       const savedUser = await persistence.saveEmailVerificationToken({
         userId: user.id,
@@ -59,7 +59,7 @@ export function createEmailVerificationService(
     },
 
     async resendAccountVerificationEmail(email) {
-      assertEmailConfigured();
+      await assertConfigured();
       const verification = createVerificationToken();
       const user = await persistence.issueEmailVerificationToken({
         email,

@@ -1,0 +1,51 @@
+.ticket-delivery {
+    margin-block: 1rem;
+    padding: 1rem;
+    border: 1px solid currentColor;
+    border-radius: 0.6rem;
+    text-align: left;
+    overflow-wrap: anywhere;
+}
+
+.ticket-delivery-notice,
+.ticket-recipient {
+    margin-bottom: 0.75rem;
+}
+
+.ticket-delivery-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.ticket-delivery-actions button {
+    padding: 0.55rem 0.8rem;
+    border: 1px solid currentColor;
+    background: transparent;
+    color: inherit;
+    border-radius: 0.4rem;
+    cursor: pointer;
+}
+
+.ticket-delivery-actions button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.ticket-recipient {
+    display: grid;
+    gap: 0.3rem;
+}
+
+.ticket-recipient input {
+    width: 100%;
+    padding: 0.5rem;
+    border: 1px solid currentColor;
+    border-radius: 0.4rem;
+    background: transparent;
+    color: inherit;
+}
+
+.ticket-delivery-error {
+    color: #e85d5d;
+}
