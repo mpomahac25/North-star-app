@@ -147,6 +147,7 @@ const MOCK_SCHEDULED_SCREENINGS = [
     date: "2026-11-16",
     startTime: "18:00",
     isFirstScreening: true,
+    isUpcoming: true
   },
   {
     id: 202,
@@ -160,6 +161,7 @@ const MOCK_SCHEDULED_SCREENINGS = [
     date: "2026-11-16",
     startTime: "20:00",
     isFirstScreening: true,
+    isUpcoming: true
   },
   {
     id: 203,
@@ -173,6 +175,7 @@ const MOCK_SCHEDULED_SCREENINGS = [
     date: "2026-11-17",
     startTime: "14:00",
     isFirstScreening: true,
+    isUpcoming: true
   },
 ];
 

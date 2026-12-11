@@ -472,7 +472,12 @@ async function setupStatefulAdminApi(page, { authMode = "admin", duplicateOuluRo
             await route.fulfill({
                 status: 200,
                 contentType: "application/json",
-                body: JSON.stringify(screenings),
+                body: JSON.stringify(
+                    screenings.map((screening) => ({
+                        ...screening,
+                        isUpcoming: true,
+                    })),
+                ),
             });
             return;
         }

@@ -15,7 +15,8 @@ export const SCREENING_SELECT = `SELECT
     r.capacity,
     TO_CHAR(s.start_time AT TIME ZONE t.timezone, 'YYYY-MM-DD') AS date,
     TO_CHAR(s.start_time AT TIME ZONE t.timezone, 'HH24:MI') AS start_time,
-    s.ticket_price
+    s.ticket_price,
+    (s.start_time > CURRENT_TIMESTAMP) AS is_upcoming
  FROM screenings s
  JOIN movies m ON m.id = s.movie_id
  JOIN rooms r ON r.id = s.room_id
@@ -37,6 +38,7 @@ export function mapScreeningRow(row) {
         startTime: row.start_time,
         ticketPrice,
         isFirstScreening: ticketPrice > BASE_TICKET_PRICE,
+        isUpcoming: row.is_upcoming
     };
 }
 
@@ -87,13 +89,42 @@ export async function listActiveCustomerSeats(screeningId, database = pool) {
 
 export async function hasCustomerBookingHistory(screeningId, database = pool) {
     const result = await database.query(
-        `SELECT EXISTS (
-            SELECT 1 FROM orders WHERE screening_id = $1
+        `WITH owner_reservation AS (
+            SELECT res.id, res.order_id
+            FROM reservations res
+            JOIN orders o ON o.id = res.order_id
+            JOIN users u ON u.id = o.user_id
+            JOIN order_statuses os ON os.id = o.status_id
+            JOIN reservation_statuses rs ON rs.id = res.status_id
+            WHERE res.screening_id = $1
+              AND res.seat_row = 1
+              AND res.seat_number = 1
+              AND res.price = 0
+              AND res.released_at IS NULL
+              AND u.username = 'owner'
+              AND os.name = 'confirmed'
+              AND rs.name = 'reserved'
+              AND o.checkout_attempt_id IS NULL
+              AND o.amount_cents IS NULL
+              AND o.paid_at IS NULL
+        )
+        SELECT EXISTS (
+            SELECT 1 FROM orders o
+            WHERE o.screening_id = $1
+              AND NOT EXISTS (
+                  SELECT 1 FROM owner_reservation owner
+                  WHERE owner.order_id = o.id
+              )
+
             UNION ALL
+
             SELECT 1 FROM reservations res
             WHERE res.screening_id = $1
-              AND NOT (res.seat_row = 1 AND res.seat_number = 1)
-         ) AS has_history`,
+              AND NOT EXISTS (
+                  SELECT 1 FROM owner_reservation owner
+                  WHERE owner.id = res.id
+              )
+        ) AS has_history`,
         [screeningId],
     );
 
