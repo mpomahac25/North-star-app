@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { Search, ShoppingCart, UserRound } from "lucide-react";
 import { NavLink, useNavigate } from "react-router-dom";
-import rioLogo from "../../assets/rio-logo.png";
 import CartCountBadge from "./CartCountBadge";
 import { useCartTicketCount } from "../../utils/useCartTicketCount";
 import "./TopNav.css";
+
+export const RIO_LOGO_URL = "https://a3s.fi/swift/v1/rio_media/rio-logo.png";
 
 export default function TopNav({ user, nickname, authState, isLoggedIn, isAdmin }) {
     const [searchTerm, setSearchTerm] = useState("");
@@ -28,7 +29,7 @@ export default function TopNav({ user, nickname, authState, isLoggedIn, isAdmin 
         <header className="top-nav">
             <div className="top-nav-left">
                 <div className="top-nav-logo">
-                    <img src={rioLogo} alt="Rio Cinema Logo" />
+                    <img src={RIO_LOGO_URL} alt="Rio Cinema Logo" />
                 </div>
                 <nav className="top-nav-links" aria-label="Primary navigation">
                     <NavLink
