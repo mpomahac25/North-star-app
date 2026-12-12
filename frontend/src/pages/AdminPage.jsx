@@ -8,6 +8,8 @@ import {
     deleteAdminScreening,
     deleteAdminTheatre,
     fetchAdminDashboardInitialData,
+    fetchAdminLibraryMovies,
+    fetchAdminStoredMovie,
     importMovieFromOmdb,
     searchAdminOmdbMovies,
     updateAdminRoom,
@@ -16,6 +18,8 @@ import {
 } from "../api";
 import { formatDate } from "../utils/dateFormat";
 import "./AdminPage.css";
+
+const MOVIE_PAGE_SIZE = 20;
 
 function formatCurrency(amount) {
     return `€${Number(amount).toLocaleString("en-US", {
@@ -64,6 +68,12 @@ export default function AdminPage() {
 
     const [theatres, setTheatres] = useState([]);
     const [libraryMovies, setLibraryMovies] = useState([]);
+    const [movieQuery, setMovieQuery] = useState("");
+    const [moviePage, setMoviePage] = useState(1);
+    const [movieTotal, setMovieTotal] = useState(0);
+    const [movieRevision, setMovieRevision] = useState(0);
+    const [isLoadingLibrary, setIsLoadingLibrary] = useState(true);
+    const [libraryError, setLibraryError] = useState("");
     const [omdbCatalog, setOmdbCatalog] = useState([]);
     const [salesScreenings, setSalesScreenings] = useState([]);
     const [scheduledScreenings, setScheduledScreenings] = useState([]);
@@ -87,11 +97,14 @@ export default function AdminPage() {
 
     // Section 2A: OMDb import
     const [omdbQuery, setOmdbQuery] = useState("");
+    const [previewLookup, setPreviewLookup] = useState(null);
+    const [isImportingMovie, setIsImportingMovie] = useState(false);
 
     // Section 2B: Schedule screening form
     const [editingScreeningId, setEditingScreeningId] = useState(null);
     const [isSubmittingScreening, setIsSubmittingScreening] = useState(false);
-    const [selectedMovieId, setSelectedMovieId] = useState(1);
+    const [selectedMovie, setSelectedMovie] = useState(null);
+    const selectedMovieId = selectedMovie?.id ?? "";
     const [selectedLocation, setSelectedLocation] = useState("");
     const [selectedRoomId, setSelectedRoomId] = useState(null);
     const [screeningDate, setScreeningDate] = useState(() => getLocalIsoDate(0));
@@ -143,14 +156,9 @@ export default function AdminPage() {
                 if (!isMounted) return;
 
                 setTheatres(data.theatres);
-                setLibraryMovies(data.libraryMovies);
                 setOmdbCatalog(data.omdbCatalog);
                 setSalesScreenings(data.salesScreenings);
                 setScheduledScreenings(data.scheduledScreenings);
-
-                if (data.libraryMovies.length > 0) {
-                    setSelectedMovieId(data.libraryMovies[0].id);
-                }
 
                 syncSelectedLocationAndRoom(data.theatres, "Oulu");
             } finally {
@@ -165,6 +173,56 @@ export default function AdminPage() {
             isMounted = false;
         };
     }, []);
+
+    useEffect(() => {
+        const controller = new AbortController();
+        const timer = setTimeout(async () => {
+            try {
+                const data = await fetchAdminLibraryMovies(
+                    { query: movieQuery, page: moviePage, limit: MOVIE_PAGE_SIZE },
+                    controller.signal,
+                );
+                if (controller.signal.aborted) return;
+                if (!Array.isArray(data?.items) || !Number.isInteger(data.total)) {
+                    throw new Error("Could not load Rio movie library.");
+                }
+
+                setLibraryMovies(data.items);
+                setMovieTotal(data.total);
+                setSelectedMovie((current) => current ?? data.items[0] ?? null);
+                setLibraryError("");
+            } catch (error) {
+                if (controller.signal.aborted) return;
+                setLibraryMovies([]);
+                setMovieTotal(0);
+                setLibraryError(error.message || "Could not load Rio movie library.");
+            } finally {
+                if (!controller.signal.aborted) setIsLoadingLibrary(false);
+            }
+        }, movieQuery ? 350 : 0);
+
+        return () => {
+            clearTimeout(timer);
+            controller.abort();
+        };
+    }, [movieQuery, moviePage, movieRevision]);
+
+    const movieTotalPages = Math.ceil(movieTotal / MOVIE_PAGE_SIZE);
+    const movieOptions =
+        selectedMovie && !libraryMovies.some((movie) => movie.id === selectedMovieId)
+            ? [selectedMovie, ...libraryMovies]
+            : libraryMovies;
+
+    const handleMovieQueryChange = (query) => {
+        setMovieQuery(query);
+        setMoviePage(1);
+        setIsLoadingLibrary(true);
+    };
+
+    const handleMoviePageChange = (page) => {
+        setMoviePage(page);
+        setIsLoadingLibrary(true);
+    };
 
     useEffect(() => {
         const handleScroll = () => {
@@ -326,14 +384,40 @@ export default function AdminPage() {
         return null;
     }, [omdbCatalog, cleanedOmdbQuery, remoteSearch]);
 
-    const isPreviewAlreadyImported = useMemo(() => {
-        if (!previewMovie) return false;
-        return libraryMovies.some(
-            (m) =>
-                (previewMovie.imdbId && m.imdbId === previewMovie.imdbId) ||
-                m.title.toLowerCase() === previewMovie.title.toLowerCase(),
-        );
-    }, [libraryMovies, previewMovie]);
+    const previewImdbId = previewMovie?.imdbId || "";
+    const currentPreviewLookup = previewLookup?.imdbId === previewImdbId ? previewLookup : null;
+    const isCheckingPreview = Boolean(previewImdbId && !currentPreviewLookup);
+    const importedPreview = currentPreviewLookup?.movie ?? null;
+    const isPreviewAlreadyImported = Boolean(importedPreview);
+    const previewStatus = isPreviewAlreadyImported
+        ? "In Rio library"
+        : isCheckingPreview
+          ? "Checking Rio library..."
+          : !previewImdbId || currentPreviewLookup?.error
+            ? "Library status unknown"
+            : "Not imported";
+
+    useEffect(() => {
+        if (!previewImdbId) return;
+
+        const controller = new AbortController();
+
+        async function checkStoredMovie() {
+            try {
+                const movie = await fetchAdminStoredMovie(previewImdbId, controller.signal);
+                if (!controller.signal.aborted) {
+                    setPreviewLookup({ imdbId: previewImdbId, movie, error: false });
+                }
+            } catch {
+                if (!controller.signal.aborted) {
+                    setPreviewLookup({ imdbId: previewImdbId, movie: null, error: true });
+                }
+            }
+        }
+
+        checkStoredMovie();
+        return () => controller.abort();
+    }, [previewImdbId]);
 
     const showtimeBreakdown = useMemo(
         () => calculateShowtimeSchedule(screeningStartTime),
@@ -386,7 +470,6 @@ export default function AdminPage() {
     ) => {
         const data = await fetchAdminDashboardInitialData();
         setTheatres(data.theatres);
-        setLibraryMovies(data.libraryMovies);
         setOmdbCatalog(data.omdbCatalog);
         setSalesScreenings(data.salesScreenings);
         setScheduledScreenings(data.scheduledScreenings);
@@ -394,28 +477,34 @@ export default function AdminPage() {
     };
 
     const handleImportMovie = async () => {
-        if (!previewMovie) return;
+        if (!previewMovie || isCheckingPreview || isImportingMovie) return;
 
-        if (isPreviewAlreadyImported) {
-            const existing = libraryMovies.find(
-                (m) =>
-                    (previewMovie.imdbId && m.imdbId === previewMovie.imdbId) ||
-                    m.title.toLowerCase() === previewMovie.title.toLowerCase(),
-            );
-            if (existing) {
-                setSelectedMovieId(existing.id);
-            }
+        if (importedPreview) {
+            setSelectedMovie(importedPreview);
             setStatusBanner(`"${previewMovie.title}" is already in your Rio movie library.`);
             return;
         }
 
+        setIsImportingMovie(true);
         try {
             const savedMovie = await importMovieFromOmdb(previewMovie);
-            await refreshAdminData();
-            setSelectedMovieId(savedMovie.id);
-            setStatusBanner(`Imported "${savedMovie.title}" into Rio Database.`);
+            setSelectedMovie(savedMovie);
+            setPreviewLookup((current) =>
+                current?.imdbId === savedMovie.imdbId
+                    ? { imdbId: savedMovie.imdbId, movie: savedMovie, error: false }
+                    : current,
+            );
+            setIsLoadingLibrary(true);
+            setMovieRevision((current) => current + 1);
+            setStatusBanner(
+                !previewImdbId || currentPreviewLookup?.error
+                    ? `Saved "${savedMovie.title}" to Rio Database.`
+                    : `Imported "${savedMovie.title}" into Rio Database.`,
+            );
         } catch (err) {
             setStatusBanner(err.message || "Could not import movie.");
+        } finally {
+            setIsImportingMovie(false);
         }
     };
 
@@ -423,7 +512,7 @@ export default function AdminPage() {
         e.preventDefault();
         if (isSubmittingScreening) return;
 
-        const chosenMovie = libraryMovies.find((m) => m.id === Number(selectedMovieId));
+        const chosenMovie = selectedMovie;
         const chosenRoom = availableRoomsForSelectedLocation.find((r) => r.id === selectedRoomId);
 
         if (!chosenMovie || !selectedLocation || !chosenRoom) {
@@ -463,7 +552,12 @@ export default function AdminPage() {
 
     const handleEditScreening = (screening) => {
         setEditingScreeningId(screening.id);
-        setSelectedMovieId(screening.movieId);
+        setSelectedMovie(
+            movieOptions.find((movie) => movie.id === screening.movieId) ?? {
+                id: screening.movieId,
+                title: screening.movieTitle,
+            },
+        );
         setSelectedLocation(screening.city);
         setSelectedRoomId(screening.roomId);
         setScreeningDate(screening.date);
@@ -633,7 +727,7 @@ export default function AdminPage() {
 
     const canScheduleScreening =
         !isSubmittingScreening &&
-        libraryMovies.length > 0 &&
+        Boolean(selectedMovie) &&
         Boolean(selectedLocation) &&
         availableRoomsForSelectedLocation.some((room) => room.id === selectedRoomId);
 
@@ -953,9 +1047,7 @@ export default function AdminPage() {
                                                             : "pending"
                                                     }`}
                                                 >
-                                                    {isPreviewAlreadyImported
-                                                        ? "Movie preview · In Rio library"
-                                                        : "Movie preview · Not imported"}
+                                                    Movie preview · {previewStatus}
                                                 </span>
                                             </div>
 
@@ -1007,7 +1099,7 @@ export default function AdminPage() {
                                         type="button"
                                         className="admin-btn-primary"
                                         onClick={handleImportMovie}
-                                        disabled={!previewMovie}
+                                        disabled={!previewMovie || isCheckingPreview || isImportingMovie}
                                     >
                                         Import to Rio Database
                                     </button>
@@ -1037,18 +1129,44 @@ export default function AdminPage() {
                                             >
                                                 Movie · from Rio library
                                             </label>
+                                            <div className="admin-search-box">
+                                                <Search size={16} className="admin-search-icon" />
+                                                <input
+                                                    type="search"
+                                                    aria-label="Search Rio movie library"
+                                                    placeholder="Search movies by title..."
+                                                    maxLength={100}
+                                                    value={movieQuery}
+                                                    onChange={(e) => handleMovieQueryChange(e.target.value)}
+                                                    onKeyDown={(e) => {
+                                                        if (e.key === "Enter") e.preventDefault();
+                                                    }}
+                                                />
+                                            </div>
                                             <div className="admin-select-wrapper">
                                                 <select
                                                     id="schedule-movie-select"
                                                     className="admin-select"
                                                     value={selectedMovieId}
+                                                    disabled={isLoadingLibrary}
                                                     onChange={(e) =>
-                                                        setSelectedMovieId(Number(e.target.value))
+                                                        setSelectedMovie(
+                                                            movieOptions.find(
+                                                                (movie) => movie.id === Number(e.target.value),
+                                                            ) ?? null,
+                                                        )
                                                     }
                                                 >
-                                                    {libraryMovies.map((movie) => (
+                                                    {!selectedMovie && (
+                                                        <option value="" disabled>
+                                                            Select a movie
+                                                        </option>
+                                                    )}
+                                                    {movieOptions.map((movie) => (
                                                         <option key={movie.id} value={movie.id}>
-                                                            {movie.title}
+                                                            {movie.releaseYear
+                                                                ? `${movie.title} (${movie.releaseYear})`
+                                                                : movie.title}
                                                         </option>
                                                     ))}
                                                 </select>
@@ -1057,6 +1175,33 @@ export default function AdminPage() {
                                                     className="admin-select-icon"
                                                 />
                                             </div>
+                                            <p className="admin-panel-hint">
+                                                {isLoadingLibrary
+                                                    ? "Loading movies..."
+                                                    : libraryError || (movieTotal === 0
+                                                        ? "No matching movies."
+                                                        : `${movieTotal} ${movieTotal === 1 ? "movie" : "movies"} found · Page ${moviePage} of ${movieTotalPages}`)}
+                                            </p>
+                                            {movieTotalPages > 1 && (
+                                                <div className="admin-two-col-controls">
+                                                    <button
+                                                        type="button"
+                                                        className="admin-btn-secondary"
+                                                        disabled={isLoadingLibrary || moviePage <= 1}
+                                                        onClick={() => handleMoviePageChange(moviePage - 1)}
+                                                    >
+                                                        Previous movies
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        className="admin-btn-secondary"
+                                                        disabled={isLoadingLibrary || moviePage >= movieTotalPages}
+                                                        onClick={() => handleMoviePageChange(moviePage + 1)}
+                                                    >
+                                                        Next movies
+                                                    </button>
+                                                </div>
+                                            )}
                                         </div>
 
                                         <div className="admin-two-col-controls">

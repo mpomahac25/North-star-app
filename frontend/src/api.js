@@ -251,6 +251,21 @@ function normalizeOmdbSearchItem(item) {
   };
 }
 
+export async function fetchMovieList(
+  { query = "", year, page = 1, limit = 20 } = {},
+  signal,
+) {
+  const params = new URLSearchParams({
+    page: String(page),
+    limit: String(limit),
+  });
+
+  if (query.trim()) params.set("q", query.trim());
+  if (year !== undefined) params.set("year", String(year));
+
+  return apiRequest(`/api/movies?${params.toString()}`, { signal });
+}
+
 export async function fetchMovieDetails(movieId, signal) {
   return apiRequest(`/api/movies/${encodeURIComponent(movieId)}`, { signal });
 }
@@ -320,20 +335,54 @@ export async function confirmCurrentUserEmailChange(token) {
   });
 }
 
+export async function fetchAdminLibraryMovies(
+  { query = "", page = 1, limit = 20 } = {},
+  signal,
+) {
+  if (USE_ADMIN_MOCK) {
+    const cleaned = query.trim().toLowerCase();
+    const matches = MOCK_LIBRARY_MOVIES.filter((movie) =>
+      movie.title.toLowerCase().includes(cleaned),
+    );
+    const offset = (page - 1) * limit;
+    return {
+      items: structuredClone(matches.slice(offset, offset + limit)),
+      total: matches.length,
+      page,
+      limit,
+    };
+  }
+  return fetchMovieList({ query, page, limit }, signal);
+}
+
+export async function fetchAdminStoredMovie(imdbId, signal) {
+  if (USE_ADMIN_MOCK) {
+    return structuredClone(MOCK_LIBRARY_MOVIES.find((movie) => movie.imdbId === imdbId) ?? null);
+  }
+  try {
+    const movie = await fetchMovieDetails(imdbId, signal);
+    if (!movie?.id || movie.imdbId !== imdbId) {
+      throw new Error("Could not verify movie in Rio library.");
+    }
+    return movie;
+  } catch (error) {
+    if (error.status === 404) return null;
+    throw error;
+  }
+}
+
 export async function fetchAdminDashboardInitialData() {
   if (USE_ADMIN_MOCK) {
     return {
       theatres: structuredClone(MOCK_THEATRES),
-      libraryMovies: structuredClone(MOCK_LIBRARY_MOVIES),
       omdbCatalog: structuredClone(MOCK_OMDB_CATALOG),
       salesScreenings: structuredClone(MOCK_SALES_SCREENINGS),
       scheduledScreenings: structuredClone(MOCK_SCHEDULED_SCREENINGS),
     };
   }
 
-  const [sales, movies, screenings, theatres] = await Promise.all([
+  const [sales, screenings, theatres] = await Promise.all([
     apiRequest("/api/admin/sales"),
-    apiRequest("/api/movies?page=1&limit=100"),
     apiRequest("/api/admin/screenings"),
     apiRequest("/api/admin/theatres"),
   ]);
@@ -346,7 +395,6 @@ export async function fetchAdminDashboardInitialData() {
 
   return {
     theatres: rawTheatres,
-    libraryMovies: movies.items || [],
     omdbCatalog: [],
     salesScreenings: rawSales.map((item) => ({
       ...item,
@@ -436,10 +484,14 @@ export async function searchAdminOmdbMovies(query) {
 
 export async function importMovieFromOmdb(moviePayload) {
   if (USE_ADMIN_MOCK) {
-    return {
-      ...moviePayload,
-      id: moviePayload.id ?? Date.now(),
-    };
+    const existing = MOCK_LIBRARY_MOVIES.find((movie) =>
+      moviePayload.imdbId && movie.imdbId === moviePayload.imdbId,
+    );
+    if (existing) return structuredClone(existing);
+
+    const savedMovie = { ...moviePayload, id: moviePayload.id ?? Date.now() };
+    MOCK_LIBRARY_MOVIES.push(savedMovie);
+    return structuredClone(savedMovie);
   }
   return apiRequest("/api/admin/movies/import", {
     method: "POST",
