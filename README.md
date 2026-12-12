@@ -206,7 +206,7 @@ integration tests run when the workflow detects database-related changes.
 
 - [Architecture diagram](./docs/architecture_diagram.png)
 - [CI/CD workflow diagram](./docs/cicd_pipeline_workflow.png)
-- [Database ERD](./docs/ERD.drawio.png)
+- [Database ERD](./docs/ERD.png)
 
 The migration history remains authoritative if a database diagram or snapshot
 does not match the current schema.
