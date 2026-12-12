@@ -14,7 +14,10 @@ function formatFinnishDate(isoDate) {
     return `${day}.${month}.${year}`;
 }
 
-async function setupStatefulAdminApi(page, { authMode = "admin", duplicateOuluRooms = false } = {}) {
+async function setupStatefulAdminApi(
+    page,
+    { authMode = "admin", duplicateOuluRooms = false, largeCatalog = false } = {},
+) {
     const todayIso = localIsoDate(0);
     const laterIso = localIsoDate(4);
 
@@ -338,7 +341,24 @@ async function setupStatefulAdminApi(page, { authMode = "admin", duplicateOuluRo
         },
     ];
 
-    let nextMovieId = 4;
+    if (largeCatalog) {
+        movies.push(...Array.from({ length: 105 }, (_, index) => ({
+            id: index + 4,
+            imdbId: `tt${String(index + 4).padStart(7, "0")}`,
+            title: `Catalog Fixture ${String(index + 1).padStart(3, "0")}`,
+            releaseYear: 2026,
+            durationMinutes: 100,
+        })));
+        movies.push({
+            id: 109,
+            imdbId: "tt9999991",
+            title: "Dune: Part Two",
+            releaseYear: 1984,
+            durationMinutes: 120,
+        });
+    }
+
+    let nextMovieId = Math.max(...movies.map((movie) => movie.id)) + 1;
     let nextScreeningId = 104;
 
     function recalculateMockPremierePrices() {
@@ -382,15 +402,48 @@ async function setupStatefulAdminApi(page, { authMode = "admin", duplicateOuluRo
     // Normalize initial fixture prices before any API requests.
     recalculateMockPremierePrices();
 
-    await page.route("**/api/movies**", async (route) => {
+    await page.route(/\/api\/movies(?:\/(?:tt\d+|\d+))?(?:\?.*)?$/, async (route) => {
+        const url = new URL(route.request().url());
+        const idMatch = url.pathname.match(/^\/api\/movies\/(tt\d+|\d+)$/);
+
+        if (idMatch) {
+            const movie = movies.find(
+                (movie) => String(movie.id) === idMatch[1] || movie.imdbId === idMatch[1],
+            );
+            await route.fulfill({
+                status: movie ? 200 : 404,
+                contentType: "application/json",
+                body: JSON.stringify(movie ?? {
+                    error: { code: "MOVIE_NOT_FOUND", message: "Movie was not found." },
+                }),
+            });
+            return;
+        }
+
+        if (url.pathname !== "/api/movies") {
+            await route.fallback();
+            return;
+        }
+
+        const query = (url.searchParams.get("q") || "").trim().toLowerCase();
+        const pageNumber = Number(url.searchParams.get("page") || 1);
+        const limit = Number(url.searchParams.get("limit") || 20);
+        const offset = (pageNumber - 1) * limit;
+        const matching = movies
+            .filter((movie) => movie.title.toLowerCase().includes(query))
+            .sort((a, b) =>
+                (b.releaseYear ?? 0) - (a.releaseYear ?? 0) ||
+                a.title.localeCompare(b.title) || a.id - b.id,
+            );
+
         await route.fulfill({
             status: 200,
             contentType: "application/json",
             body: JSON.stringify({
-                items: movies,
-                total: movies.length,
-                page: 1,
-                limit: 100,
+                items: matching.slice(offset, offset + limit),
+                total: matching.length,
+                page: pageNumber,
+                limit,
             }),
         });
     });
@@ -426,7 +479,7 @@ async function setupStatefulAdminApi(page, { authMode = "admin", duplicateOuluRo
         const imdbId = body.imdbId || "tt15239678";
 
         const existing = movies.find(
-            (m) => m.imdbId === imdbId || m.title.toLowerCase() === title.toLowerCase(),
+            (m) => m.imdbId === imdbId,
         );
         if (existing) {
             await route.fulfill({
@@ -444,6 +497,7 @@ async function setupStatefulAdminApi(page, { authMode = "admin", duplicateOuluRo
             title,
             durationMinutes: 166,
             duration_minutes: 166,
+            ...(largeCatalog ? { releaseYear: 2024 } : {}),
         };
         movies.push(imported);
 
@@ -799,6 +853,103 @@ test.describe("Admin Dashboard", () => {
         );
         await expect(librarySelect.locator("option")).toHaveCount(4);
         await expect(librarySelect.locator("option:checked")).toHaveText("Dune: Part Two");
+    });
+
+    test("Searches and paginates a large Rio library without losing the selected movie", async ({
+        page,
+    }) => {
+        await setupStatefulAdminApi(page, { largeCatalog: true });
+        await page.setViewportSize({ width: 1280, height: 800 });
+        await page.goto("/admin");
+
+        const librarySelect = page.getByLabel("Movie · from Rio library");
+        const search = page.getByLabel("Search Rio movie library");
+        const next = page.getByRole("button", { name: "Next movies" });
+        const previous = page.getByRole("button", { name: "Previous movies" });
+
+        await expect(page.getByText("109 movies found · Page 1 of 6")).toBeVisible();
+        await expect(librarySelect.locator("option")).toHaveCount(20);
+        await expect(previous).toBeDisabled();
+        await expect(librarySelect.locator('option[value="1"]')).toHaveCount(0);
+
+        await next.click();
+        await expect(page.getByText("109 movies found · Page 2 of 6")).toBeVisible();
+        await expect(librarySelect.locator('option[value="24"]')).toHaveCount(1);
+        await previous.click();
+        await expect(page.getByText("109 movies found · Page 1 of 6")).toBeVisible();
+
+        await search.fill("Shang-Chi");
+        await expect(page.getByText("1 movie found · Page 1 of 1")).toBeVisible();
+        await librarySelect.selectOption("1");
+        await expect(librarySelect).toHaveValue("1");
+
+        await search.fill("Nonexistent catalog movie");
+        await expect(page.getByText("No matching movies.")).toBeVisible();
+        await expect(librarySelect).toHaveValue("1");
+
+        await search.fill("");
+        await expect(page.getByText("109 movies found · Page 1 of 6")).toBeVisible();
+        await expect(librarySelect).toHaveValue("1");
+        await expect(librarySelect.locator("option:checked")).toHaveText("Shang-Chi");
+
+        await page.locator("#movies-screenings").getByLabel("Date").fill(localIsoDate(7));
+        await page.getByLabel("Start Time").fill("19:00");
+        await page.getByRole("button", { name: "Schedule Screening" }).click();
+        await expect(page.getByRole("status")).toContainText('Scheduled "Shang-Chi"');
+
+        const inceptionRow = page.locator("#movies-screenings .admin-table tbody tr")
+            .filter({ hasText: "Inception" });
+        await inceptionRow.getByRole("button", { name: "Edit" }).click();
+        await expect(librarySelect).toHaveValue("3");
+        await expect(librarySelect.locator("option:checked")).toHaveText("Inception");
+        await page.getByLabel("Start Time").fill("21:00");
+        await page.getByRole("button", { name: "Save Screening Changes" }).click();
+        await expect(page.getByRole("status")).toContainText('Updated screening for "Inception"');
+        await expect(inceptionRow).toContainText("21:00");
+    });
+
+    test("Imports and schedules an older movie outside the first 100 movies", async ({ page }) => {
+        await setupStatefulAdminApi(page, { largeCatalog: true });
+        await page.setViewportSize({ width: 1280, height: 800 });
+        await page.goto("/admin");
+
+        const librarySelect = page.getByLabel("Movie · from Rio library");
+        const omdbSearch = page.getByLabel("Search OMDb by title or IMDb ID");
+        const importButton = page.getByRole("button", { name: "Import to Rio Database" });
+
+        await expect(page.getByText("109 movies found · Page 1 of 6")).toBeVisible();
+        await expect(librarySelect.locator('option[value="1"]')).toHaveCount(0);
+
+        await omdbSearch.fill("Shang-Chi");
+        await expect(page.getByText("Movie preview · In Rio library")).toBeVisible();
+        await importButton.click();
+        await expect(page.getByRole("status")).toContainText(
+            '"Shang-Chi" is already in your Rio movie library.',
+        );
+        await expect(librarySelect).toHaveValue("1");
+
+        await omdbSearch.fill("Dune");
+        await expect(page.locator(".admin-omdb-title")).toHaveText("Dune: Part Two");
+        await expect(page.getByText("Movie preview · Not imported")).toBeVisible();
+        await importButton.click();
+        await expect(page.getByRole("status")).toContainText(
+            'Imported "Dune: Part Two" into Rio Database.',
+        );
+        await expect(page.getByText("110 movies found · Page 1 of 6")).toBeVisible();
+        await expect(librarySelect).toHaveValue("110");
+        await expect(librarySelect.locator("option:checked")).toHaveText("Dune: Part Two (2024)");
+
+        await page.locator("#movies-screenings").getByLabel("Date").fill(localIsoDate(7));
+        await page.getByRole("button", { name: "Schedule Screening" }).click();
+        await expect(page.getByRole("status")).toContainText('Scheduled "Dune: Part Two"');
+
+        await page.reload();
+        await expect(page.getByText("110 movies found · Page 1 of 6")).toBeVisible();
+        await expect(librarySelect.locator('option[value="110"]')).toHaveCount(0);
+        await page.getByLabel("Search Rio movie library").fill("Dune: Part Two");
+        await expect(page.getByText("2 movies found · Page 1 of 1")).toBeVisible();
+        await expect(librarySelect.locator('option[value="109"]')).toHaveText("Dune: Part Two (1984)");
+        await expect(librarySelect.locator('option[value="110"]')).toHaveText("Dune: Part Two (2024)");
     });
 
     test("Schedules a new screening with automatic premiere surcharge and preserves owner seat #1", async ({

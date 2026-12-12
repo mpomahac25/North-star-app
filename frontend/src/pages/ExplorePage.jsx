@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import { ArrowUpRight, ChevronLeft } from "lucide-react";
 import { formatDate } from "../utils/dateFormat";
-import { apiRequest } from "../api";
+import { apiRequest, fetchMovieList } from "../api";
 import "./ExplorePage.css";
 
 function getVisiblePages(currentPage, totalPages) {
@@ -88,24 +88,12 @@ export default function ExplorePage() {
             }
 
             try {
-                let url = "";
-
-                if (activeTab === "showing") {
-                    url = "/api/movies/now-showing";
-                } else {
-                    const params = new URLSearchParams({
-                        page: String(requestedPage),
-                        limit: "10",
-                    });
-
-                    if (trimmedQuery) {
-                        params.set("q", trimmedQuery);
-                    }
-
-                    url = `/api/movies?${params.toString()}`;
-                }
-
-                const data = await apiRequest(url, { signal: controller.signal });
+                const data = activeTab === "showing"
+                    ? await apiRequest("/api/movies/now-showing", { signal: controller.signal })
+                    : await fetchMovieList(
+                          { query: trimmedQuery, page: requestedPage, limit: 10 },
+                          controller.signal,
+                      );
 
                 if (controller.signal.aborted || abortControllerRef.current !== controller) {
                     return;

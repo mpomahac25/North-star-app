@@ -124,7 +124,7 @@ export async function listMovies(
          FROM movies m
          LEFT JOIN age_ratings ar ON ar.id = m.age_rating_id
          ${where}
-         ORDER BY m.release_year DESC NULLS LAST, m.title ASC
+         ORDER BY m.release_year DESC NULLS LAST, m.title ASC, m.id ASC
          LIMIT $${pageValues.length - 1}
          OFFSET $${pageValues.length}`,
         pageValues,

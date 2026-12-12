@@ -467,6 +467,59 @@ describe("Movie DAOs with PostgreSQL", () => {
     }
   });
 
+  test("finds older movies beyond the first 100 results and keeps tied pages ordered", async () => {
+    const client = await databasePool.connect();
+
+    try {
+        await client.query("BEGIN");
+
+        const newerMovies = await client.query(`
+            INSERT INTO movies (title, duration_minutes, release_year)
+            SELECT 'Large Catalog Fixture', 100, 2098
+            FROM generate_series(1, 105)
+            RETURNING id
+        `);
+        const olderMovie = await client.query(`
+            INSERT INTO movies (title, duration_minutes, release_year)
+            VALUES ('Large Catalog Fixture Classic', 100, 1984)
+            RETURNING id
+        `);
+
+        const firstPage = await listMovies(
+            { query: "Large Catalog Fixture", limit: 100, offset: 0 },
+            client,
+        );
+        const secondPage = await listMovies(
+            { query: "Large Catalog Fixture", limit: 100, offset: 100 },
+            client,
+        );
+        const expectedIds = newerMovies.rows.map((row) => row.id).sort((a, b) => a - b);
+        expectedIds.push(olderMovie.rows[0].id);
+
+        expect(firstPage.total).toBe(106);
+        expect(secondPage.total).toBe(106);
+        expect(firstPage.items.map((movie) => movie.id)).toEqual(expectedIds.slice(0, 100));
+        expect(secondPage.items.map((movie) => movie.id)).toEqual(expectedIds.slice(100));
+
+        const search = await listMovies(
+            { query: "large catalog fixture classic", limit: 20, offset: 0 },
+            client,
+        );
+        expect(search.total).toBe(1);
+        expect(search.items[0]).toMatchObject({
+            id: olderMovie.rows[0].id,
+            title: "Large Catalog Fixture Classic",
+            releaseYear: 1984,
+        });
+    } finally {
+        try {
+            await client.query("ROLLBACK");
+        } finally {
+            client.release();
+        }
+    }
+  });
+
   test("rolls back all database changes when a movie write fails", async () => {
     await expect(
         upsertMovie(
