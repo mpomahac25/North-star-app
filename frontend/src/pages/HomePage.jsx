@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Search, MapPin, ArrowUpRight } from "lucide-react";
 import { apiRequest } from "../api";
-import rioLogo from "../assets/rio-logo.png";
+import { RIO_LOGO_URL } from "../components/layout/TopNav";
 import "./HomePage.css";
 
 export default function HomePage({ isLoggedIn, nickname }) {
@@ -115,14 +115,17 @@ export default function HomePage({ isLoggedIn, nickname }) {
     return (
         <div className="home-container">
             {/* Mobile Header */}
-            {isLoggedIn && (
-                <header className="home-header mobile-only">
+            <header className="home-header mobile-only">
+                <div className="mobile-home-logo">
+                    <img src={RIO_LOGO_URL} alt="Rio Cinema Logo" className="real-logo-img" />
+                </div>
+                {isLoggedIn && (
                     <div className="header-text">
                         <span className="greeting">Welcome Back,</span>
                         <h1 className="username">{nickname}</h1>
                     </div>
-                </header>
-            )}
+                )}
+            </header>
 
             {/* Mobile Search Bar */}
             <div className="search-bar mobile-only">
@@ -213,7 +216,7 @@ export default function HomePage({ isLoggedIn, nickname }) {
                             <div className="cinema-card" key={theatre.id}>
                                 <div className="cinema-logo">
                                     <img
-                                        src={rioLogo}
+                                        src={RIO_LOGO_URL}
                                         alt="Rio Cinema Logo"
                                         className="real-logo-img"
                                     />

@@ -14,10 +14,26 @@
 }
 
 /* Mobile Header */
-.home-header {
+/* Mobile Header */
+.home-header.mobile-only {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: 12px;
+}
+
+.header-text {
+    margin-left: auto;
+    text-align: right;
+}
+
+.mobile-home-logo {
+    width: 48px;
+    height: 48px;
+    border-radius: 12px;
+    background: #ffffff;
+    overflow: hidden;
+    flex-shrink: 0;
 }
 
 .greeting {
@@ -49,7 +65,6 @@
 }
 
 /* Search Bar */
-/* Search Bar */
 .search-bar,
 .search-bar.mobile-only {
     background-color: var(--search-bg);
@@ -57,7 +72,7 @@
     display: flex;
     align-items: center;
     padding: 14px 18px;
-    gap: 16px;
+    gap: 12px;
     border: 1px solid var(--bg-card-border);
 }
 
